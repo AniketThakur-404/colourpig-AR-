@@ -1,4 +1,4 @@
-﻿# ColourPig AR Files Bundle
+# ColourPig AR Files Bundle
 
 ## `src/components/ar/hair-try-on-modal.tsx`
 
@@ -414,7 +414,7 @@ export function HairTryOnModal({ initialShadeId, onClose }: HairTryOnModalProps)
         kit.id === "starter-system"
           ? `Colourpig Starter System | ${shade.name}`
           : `Colourpig ${kit.name} | ${shade.name}`,
-      variant: `Shade ${shade.code} â€¢ ${kit.subtitle}`,
+      variant: `Shade ${shade.code} • ${kit.subtitle}`,
       price: kit.price,
       image: shade.cardImage,
       shadeCode: shade.code,
@@ -627,7 +627,7 @@ export function HairTryOnModal({ initialShadeId, onClose }: HairTryOnModalProps)
                     onClick={addToBag}
                     disabled={!kit.available}
                     aria-label={kit.available ? `Add ${shade.name} to bag, ${store.formatPrice(kit.price)}` : "Sold out"}
-                    title={kit.available ? `Add to bag Â· ${store.formatPrice(kit.price)}` : "Sold out"}
+                    title={kit.available ? `Add to bag · ${store.formatPrice(kit.price)}` : "Sold out"}
                     className={`${ROUND_BUTTON} disabled:opacity-50`}
                   >
                     <ShoppingBag className="w-[18px] h-[18px]" />
@@ -836,7 +836,7 @@ export function HairTryOnModal({ initialShadeId, onClose }: HairTryOnModalProps)
                     Tuning
                     {view === "camera" && stats && (
                       <span className="ml-2 font-normal normal-case tracking-normal text-graphite">
-                        {stats.fps} fps Â· model {stats.modelMs} ms (start {stats.startMs}, read {stats.readMs}, rest of frame {stats.baseMs}) Â· {stats.size} Â· {stats.delegate}
+                        {stats.fps} fps · model {stats.modelMs} ms (start {stats.startMs}, read {stats.readMs}, rest of frame {stats.baseMs}) · {stats.size} · {stats.delegate}
                       </span>
                     )}
                   </p>
@@ -908,7 +908,6 @@ export function HairTryOnModal({ initialShadeId, onClose }: HairTryOnModalProps)
     document.body
   );
 }
-
 ```
 
 ## `src/components/ar/hair-try-on.tsx`
@@ -960,7 +959,6 @@ export function HairTryOn({ shadeId, ...modalProps }: HairTryOnProps) {
   if (!shadeId) return null;
   return <HairTryOnModal initialShadeId={shadeId} {...modalProps} />;
 }
-
 ```
 
 ## `src/components/ar/try-on-consent.tsx`
@@ -1117,7 +1115,6 @@ function ConsentBox({
     </label>
   );
 }
-
 ```
 
 ## `src/components/ar/try-on-stability.ts`
@@ -1128,7 +1125,7 @@ function ConsentBox({
  *
  * Fed every drawn frame by the engine's probe (TryOnProbeFrame), it measures on the hair:
  *  - jitter: mean frame-to-frame change of the drawn coverage where the picture itself did not
- *    change (0â€“1 per pixel);
+ *    change (0–1 per pixel);
  *  - edge distance: mean distance, in picture pixels, between the edge of the drawn coverage and
  *    the edge of the model's own mask for the same frame, both ways. Reported separately for
  *    frames where the head moves ("lag") and frames where it is still ("offset"): the still
@@ -1144,7 +1141,7 @@ import type { TryOnProbeFrame } from "@/lib/ar/hair-try-on-engine";
 const MASK = 256;
 /** Frames skipped at the start while the colour fades in */
 const WARM_UP = 20;
-/** Picture brightness change (0â€“1) under which a pixel counts as still */
+/** Picture brightness change (0–1) under which a pixel counts as still */
 const STILL = 0.015;
 /** ...and over which it counts as moving */
 const MOVING = 0.04;
@@ -1158,7 +1155,7 @@ const EDGE_CAP = 60;
 export interface StabilityReport {
   frames: number;
   movingFrames: number;
-  /** Mean |Î” coverage| on still hair pixels, Ã— 1000 */
+  /** Mean |Δ coverage| on still hair pixels, × 1000 */
   jitter: number;
   /** Mean edge distance (picture px) on moving frames */
   lag: number;
@@ -1174,7 +1171,7 @@ export interface StabilityReport {
   leakMean: number;
 }
 
-/** Two-pass chamfer distance (1, âˆš2) to the nearest set pixel, in pixels. */
+/** Two-pass chamfer distance (1, √2) to the nearest set pixel, in pixels. */
 function distanceTo(set: Uint8Array, width: number, height: number, out: Float32Array) {
   const far = 1e6;
   for (let i = 0; i < set.length; i++) out[i] = set[i] ? 0 : far;
@@ -1376,7 +1373,6 @@ export class StabilityMeter {
     };
   }
 }
-
 ```
 
 ## `src/components/ar/try-on-test-grid.tsx`
@@ -1437,14 +1433,14 @@ interface Check {
   /** Mean OKLab lightness of the recoloured hair, before and after */
   lBefore: number;
   lAfter: number;
-  /** Spread (standard deviation) of OKLab lightness, after Ã· before: 1 = texture kept */
+  /** Spread (standard deviation) of OKLab lightness, after ÷ before: 1 = texture kept */
   spread: number;
   /** Mean OKLab hue (degrees) and chroma of the hair, after */
   hue: number;
   chroma: number;
   /** Mean brightness change inside the recoloured hair, out of 255 */
   shift: number;
-  /** Strand contrast after Ã· before (1 = texture unchanged; below 1 = flattened) */
+  /** Strand contrast after ÷ before (1 = texture unchanged; below 1 = flattened) */
   contrast: number;
   /** Brightness changes that aren't the overall shift, out of 255 (0 = texture unchanged) */
   textureError: number;
@@ -1555,7 +1551,7 @@ export function TryOnTestGrid() {
 
   const [tuning, setTuning] = useState<TryOnTuning>(DEFAULT_TUNING);
   const [cells, setCells] = useState<Record<string, Cell>>({});
-  const [status, setStatus] = useState("Loading the try-onâ€¦");
+  const [status, setStatus] = useState("Loading the try-on…");
   const [grey, setGrey] = useState(false);
 
   // Bumped each time an engine is made (development mode makes and drops one first)
@@ -1585,7 +1581,7 @@ export function TryOnTestGrid() {
       await engine.load();
       engine.setTuning(tuning);
       for (const photo of PHOTOS) {
-        setStatus(`Rendering ${photo.label}â€¦`);
+        setStatus(`Rendering ${photo.label}…`);
         const file = await (await fetch(photo.src)).blob();
         if (!(await engine.showPhoto(file)) || !current()) return;
         engine.setShade(null);
@@ -1634,7 +1630,7 @@ export function TryOnTestGrid() {
         ...shades.map((shade) => ({ id: shade.id, name: shade.name, shade })),
       ];
       for (const row of rows) {
-        setStatus(`Playing the video with ${row.name}â€¦`);
+        setStatus(`Playing the video with ${row.name}…`);
         engine.setShade(row.shade ? ((await loadSwatchProfile(row.shade)) ?? getHairShadeProfile(row.shade)) : null);
         const meter = new StabilityMeter();
         engine.probe = (frame) => meter.add(frame);
@@ -1659,7 +1655,7 @@ export function TryOnTestGrid() {
         let perf: Record<string, number> | undefined;
         if (address?.perf) {
           // Timing with the measuring switched off: averages of the engine's own read-out
-          setStatus(`Timing ${row.name}â€¦`);
+          setStatus(`Timing ${row.name}…`);
           const done = new Promise((resolve) => video.addEventListener("ended", resolve, { once: true }));
           if (!(await engine.playVideo(url)) || !current()) return;
           const samples: (typeof engine.stats)[] = [];
@@ -1702,7 +1698,7 @@ export function TryOnTestGrid() {
     <main className="min-h-screen bg-white text-obsidian p-4 sm:p-6 font-mono text-xs">
       <h1 className="text-base font-bold uppercase tracking-wider">Try-on test grid</h1>
       <p className="mt-1 text-graphite">
-        Every shade on the same photos. Under each: brightness shift, contrast (after Ã· before; 1.00 = texture kept,
+        Every shade on the same photos. Under each: brightness shift, contrast (after ÷ before; 1.00 = texture kept,
         lower = flattened) and texture error (0 = unchanged), measured inside the recoloured hair.
       </p>
 
@@ -1745,7 +1741,7 @@ export function TryOnTestGrid() {
             <tr className="text-left">
               <th>Shade</th>
               <th>frames (moving)</th>
-              <th>jitter Ã—1000</th>
+              <th>jitter ×1000</th>
               <th>lag px (moving)</th>
               <th>offset px (still)</th>
               <th>missed %</th>
@@ -1767,7 +1763,7 @@ export function TryOnTestGrid() {
                 <td>
                   {r.leak.toFixed(1)} ({r.leakMean.toFixed(1)})
                 </td>
-                <td>{perf ? `${perf.fps.toFixed(1)} / ${perf.modelMs.toFixed(1)} / ${perf.readMs.toFixed(1)} / ${perf.baseMs.toFixed(1)}` : "â€“"}</td>
+                <td>{perf ? `${perf.fps.toFixed(1)} / ${perf.modelMs.toFixed(1)} / ${perf.readMs.toFixed(1)} / ${perf.baseMs.toFixed(1)}` : "–"}</td>
               </tr>
             ))}
           </tbody>
@@ -1808,11 +1804,11 @@ export function TryOnTestGrid() {
                       </div>
                       {check && (
                         <p className={check.contrast < 0.95 || check.textureError > 6 ? "text-red-600" : "text-graphite"}>
-                          L {check.lBefore.toFixed(3)}â†’{check.lAfter.toFixed(3)} Â· spread {check.spread.toFixed(2)} Â· h{" "}
-                          {check.hue.toFixed(0)}Â° C {check.chroma.toFixed(3)}
+                          L {check.lBefore.toFixed(3)}→{check.lAfter.toFixed(3)} · spread {check.spread.toFixed(2)} · h{" "}
+                          {check.hue.toFixed(0)}° C {check.chroma.toFixed(3)}
                           <br />
                           shift {check.shift >= 0 ? "+" : ""}
-                          {check.shift.toFixed(1)} Â· contrast {check.contrast.toFixed(2)} Â· texture{" "}
+                          {check.shift.toFixed(1)} · contrast {check.contrast.toFixed(2)} · texture{" "}
                           {check.textureError.toFixed(1)}
                         </p>
                       )}
@@ -1833,7 +1829,6 @@ export function TryOnTestGrid() {
     </main>
   );
 }
-
 ```
 
 ## `src/lib/ar/hair-shaders.ts`
@@ -1855,8 +1850,8 @@ export function TryOnTestGrid() {
  *  2. FIELDS records the colour of the hair and of its surroundings region by region.
  *  3. STEADY decides how much of each pixel to colour, then blends the answer
  *     (and the pixel's brightness) with the previous frame's wherever the
- *     picture has not moved. That removes shimmer and camera grain without
- *     trailing behind real movement.
+ *     picture has not moved. Light-shade coverage follows image-measured head
+ *     movement before blending, including the skin boundary used by COMPOSITE.
  *  4. COMPOSITE recolours through the tone lookup table.
  *
  * Fallback pipeline: MATTE (a simpler edge-following blur of the mask), FIELDS,
@@ -2104,7 +2099,9 @@ vec2 hairCover(float matte, float nearHair, vec3 source, vec2 uv) {
     float skinLike = (1.0 - smoothstep(0.012, 0.05, dot(tint, tint)))
       * smoothstep(uSkinVeto.x, uSkinVeto.y, brightness) * (1.0 - smoothstep(1.7, 2.1, brightness));
     vec3 fromHair = source - hairHere;
-    cover *= 1.0 - uSkin.a * skinLike * smoothstep(0.015, 0.05, dot(fromHair, fromHair));
+    float skinKeep = 1.0 - uSkin.a * skinLike * smoothstep(0.015, 0.05, dot(fromHair, fromHair));
+    cover *= skinKeep;
+    if (uLightMode == 1) mixedIn *= skinKeep;
   }
 
   return vec2(cover, mixedIn);
@@ -2122,7 +2119,7 @@ vec2 hairCover(float matte, float nearHair, vec3 source, vec2 uv) {
  */
 uniform float uGrowLod;
 
-float lightCover(float cover, float model, vec3 source, vec2 uv) {
+float lightCover(float cover, float model, float localSupport, vec3 source, vec2 uv) {
   vec4 hairNear = textureLod(uHairField, uv, uGrowLod);
   vec4 hairField = nearby(uHairField, uv);
   vec4 backField = nearby(uBackField, uv);
@@ -2146,6 +2143,10 @@ float lightCover(float cover, float model, vec3 source, vec2 uv) {
     vec3 tint = source / max(y, 0.02) - uSkin.rgb / skinY;
     float skinLike = (1.0 - smoothstep(0.012, 0.05, dot(tint, tint))) * smoothstep(uSkinVeto.x, uSkinVeto.y, y / skinY);
     float grow = near * match * distinct * smoothstep(0.35, 0.6, unlikeBack) * (1.0 - uSkin.a * skinLike);
+    // Matching hair colour alone must not expand a coloured silhouette onto a nearby
+    // dark object. Require some current model evidence; softly sampled local support
+    // preserves thin tips without stamping the raw 256px mask's steps onto the edge.
+    grow *= smoothstep(0.01, 0.12, max(model, localSupport));
     cover = max(cover, grow);
   }
 
@@ -2155,7 +2156,7 @@ float lightCover(float cover, float model, vec3 source, vec2 uv) {
 /*
  * Precise pipeline: the strand-level mask, the coverage decision, and the
  * steadying against the previous frame. Output: r = coverage, g = brightness,
- * b = share of hair mixed into the rest of the pixel.
+ * b = share of hair mixed into the rest of the pixel, a = nearby skin (light shades).
  */
 export const STEADY_FRAGMENT = /* glsl */ `#version 300 es
 precision highp float;
@@ -2167,10 +2168,25 @@ uniform sampler2D uMomentA;    // a: the model's mask in picture coordinates (it
 uniform sampler2D uPrevSteady;
 uniform float uFitLod;
 uniform float uHold;           // share of the previous answer kept where nothing moved (0: no history yet)
+uniform mat3 uHistoryTransform; // current frame uv -> previous frame uv, measured from the source image
+uniform float uHistoryConfidence; // 0: no reliable correspondence; do not reuse light-shade coverage
+uniform float uFeather;         // same ring radius used by COMPOSITE, in source pixels
+uniform vec2 uTexel;
 ${HAIR_COVER}
 
 in vec2 vUv;
 out vec4 outSteady;
+
+// The same skin-adjacency test used by COMPOSITE. In light mode it is stored here
+// with the mask, so a fresh, unsmoothed skin test cannot move the final hairline.
+float nearbySkinAt(vec2 uv) {
+  vec3 c = textureLod(uFrame, uv, 1.0).rgb;
+  float y = max(dot(c, LUMA), 0.02);
+  float skinY = max(dot(uSkin.rgb, LUMA), 0.02);
+  vec3 tint = c / y - uSkin.rgb / skinY;
+  float brightness = y / skinY;
+  return (1.0 - smoothstep(0.012, 0.05, dot(tint, tint))) * smoothstep(0.62, 0.8, brightness) * (1.0 - smoothstep(1.7, 2.1, brightness));
+}
 
 void main() {
   vec3 source = texture(uFrame, vUv).rgb;
@@ -2190,7 +2206,7 @@ void main() {
   matte = max(matte, sure);
   vec2 decided = hairCover(matte, textureLod(uMomentA, vUv, 1.0).a, source, vUv);
   float cover = decided.x;
-  if (uLightMode == 1) cover = lightCover(cover, textureLod(uMomentA, vUv, 0.0).a, source, vUv);
+  if (uLightMode == 1) cover = lightCover(cover, textureLod(uMomentA, vUv, 0.0).a, textureLod(uMomentA, vUv, 1.0).a, source, vUv);
   float y = dot(source, LUMA);
 
   // Has the picture changed here since the last frame? Compared slightly blurred, so
@@ -2204,7 +2220,46 @@ void main() {
   vec4 before = texture(uPrevSteady, vUv);
   // Colour builds up steadily but leaves at once, e.g. when a hand comes across
   float keepCover = cover < before.r - 0.2 ? 0.0 : keep;
-  outSteady = vec4(mix(cover, before.r, keepCover), mix(y, before.g, keep), mix(decided.y, before.b, keep), 1.0);
+  if (uLightMode == 0) {
+    outSteady = vec4(mix(cover, before.r, keepCover), mix(y, before.g, keep), mix(decided.y, before.b, keep), 1.0);
+    return;
+  }
+
+  // Compare the same part of the head across frames. Never interpolate the
+  // transform by confidence: that would put history between the old and new head.
+  vec2 previousUv = (uHistoryTransform * vec3(vUv, 1.0)).xy;
+  bool inside = all(greaterThanEqual(previousUv, vec2(0.0))) && all(lessThanEqual(previousUv, vec2(1.0)));
+  float confidence = inside ? clamp(uHistoryConfidence, 0.0, 1.0) : 0.0;
+  vec4 aligned = texture(uPrevSteady, clamp(previousUv, vec2(0.0), vec2(1.0)));
+  vec3 residual = abs(textureLod(uFrame, vUv, 1.5).rgb - textureLod(uPrevFrame, previousUv, 1.5).rgb);
+  vec3 residualWide = abs(textureLod(uFrame, vUv, 3.5).rgb - textureLod(uPrevFrame, previousUv, 3.5).rgb);
+  // RGB differences also reject an occluder that has the hair's brightness but a
+  // different colour. A wide check releases history near a changing silhouette.
+  float localChange = max(dot(residual, LUMA), 0.65 * max(residual.r, max(residual.g, residual.b)));
+  float wideChange = max(dot(residualWide, LUMA), 0.65 * max(residualWide.r, max(residualWide.g, residualWide.b)));
+  float changed = smoothstep(0.015, 0.05, max(localChange, 2.0 * wideChange));
+  float keepAligned = uHold * confidence * (1.0 - changed);
+  // A newly clear background pixel cannot retain a coloured trail, even when
+  // its colour happens to resemble hair and the image match is ambiguous.
+  if (cover < 0.02 && textureLod(uMomentA, vUv, 2.0).a < 0.02) keepAligned = 0.0;
+
+  float skin = 0.0;
+  if (uSkin.a > 0.0 && uFeather > 0.0 && max(max(cover, decided.y), max(aligned.r, aligned.b) * keepAligned) > 0.004) {
+    for (int i = 0; i < 8; i++) {
+      float angle = float(i) * 0.785398;
+      vec2 at = vUv + vec2(cos(angle), sin(angle)) * uFeather * uTexel;
+      skin = max(skin, nearbySkinAt(at));
+    }
+  }
+
+  // Brightness keeps its existing history exactly; only mask channels follow
+  // the head. Shade targets, lift, strength and colour rendering are unchanged.
+  outSteady = vec4(
+    mix(cover, aligned.r, keepAligned),
+    mix(y, before.g, keep),
+    mix(decided.y, aligned.b, keepAligned),
+    mix(skin, aligned.a, keepAligned)
+  );
 }`;
 
 export const COMPOSITE_FRAGMENT = /* glsl */ `#version 300 es
@@ -2236,14 +2291,14 @@ uniform float uLighten;    // light shades (No.7+): 1 = lighten in proportion (s
 uniform float uMix;        // how much of the recoloured hair replaces the original
 // No.7, No.8, No.9 (uLiftShade = 1): drawn by liftToShade below instead of natural()
 uniform int uLiftShade;
-uniform vec3 uShadeRgb;    // the swatch colour, sRGB 0â€“1
+uniform vec3 uShadeRgb;    // the swatch colour, sRGB 0–1
 uniform float uHairMeanLin;// mean linear luminance of the wearer's hair (measured in the engine)
 uniform float uRelGain;    // mean of pow(rel, 0.8) over the wearer's hair (measured in the engine)
 // Light shades, No.7 and lighter (uLightShade = 1): drawn by lightShade below
 uniform int uLightShade;
 uniform float uLightDetail;// strand detail given back on top of the lightened hair (1 = as it was)
 uniform float uEdgeCapL;   // OKLab lightness of the wearer's well-lit hair (70th percentile)
-uniform float uLightDenoise;// 0â€“0.7: how much camera grain to smooth out of the strand detail (dark hair)
+uniform float uLightDenoise;// 0–0.7: how much camera grain to smooth out of the strand detail (dark hair)
 uniform float uPullBack;   // how far the soft edge pulls back where skin is next to it
 uniform int uProbe;        // test harness only (/try-on-test): output coverage and brightness, not colour
 uniform float uFeather;    // soft outer edge, in frame pixels
@@ -2396,11 +2451,13 @@ void main() {
   float mixedIn; // for the rest of it: the share that is hair mixed into something else
   float yTone;   // the brightness the new colour is laid over
   float detail;  // strand detail to give back afterwards (fallback only)
+  float steadySkin = 0.0;
   if (uPrecise == 1) {
-    vec3 steady = texture(uSteady, uv).rgb;
+    vec4 steady = texture(uSteady, uv);
     cover = steady.r;
     yTone = steady.g;
     mixedIn = steady.b;
+    steadySkin = steady.a;
     detail = 0.0;
   } else {
     vec2 decided = hairCover(texture(uMatte, uv).r, texture(uMatte, uv, 2.0).r, source, uv);
@@ -2412,41 +2469,88 @@ void main() {
   }
   if (uGloss == 1) mixedIn = 0.0; // Clear changes no colour, so there is nothing to swap
 
+  // Keep the existing mask decision. At a supported light-shade boundary, resolve
+  // a real hair/background mixture separately from segmentation confidence.
+  float edgeEvidence = max(cover, mixedIn);
+  float edgeAllowed = clamp(cover + (1.0 - cover) * mixedIn, 0.0, 1.0);
+  float edgeResolve = 0.0;
+  float edgeAlpha = 0.0;
+  vec3 edgeHair = source;
+
+  if (uLightShade == 1 && uGloss == 0 && edgeEvidence > 0.004) {
+    vec4 hairField = nearby(uHairField, uv);
+    vec4 backField = nearby(uBackField, uv);
+    if (hairField.a > 0.003 && backField.a > 0.003) {
+      vec3 hairHere = hairField.rgb / hairField.a;
+      vec3 backHere = backField.rgb / backField.a;
+      vec4 localBack = textureLod(uBackField, uv, 1.0);
+      // Prefer the closest reliable background. Avoid mixing forehead skin with
+      // the brighter wall behind the head.
+      backHere = mix(backHere, localBack.rgb / max(localBack.a, 0.003), smoothstep(0.003, 0.05, localBack.a));
+      vec3 apart = hairHere - backHere;
+      vec3 off = source - backHere;
+      float distance2 = max(dot(apart, apart), 0.0001);
+      float along = dot(off, apart) / distance2;
+      float alpha = clamp(along, 0.0, 1.0);
+      vec3 stray = off - alpha * apart;
+      float onLine = 1.0 - smoothstep(0.02, 0.1, dot(stray, stray) / distance2);
+      float distinct = smoothstep(0.05, 0.14, distance2);
+      float fieldsReady = smoothstep(0.003, 0.02, min(hairField.a, backField.a));
+      // Require background close to the current pixel. Do not treat genuine
+      // interior hair highlights as transparent strands.
+      float nearBack = smoothstep(0.005, 0.04, localBack.a);
+      float onSegment = smoothstep(-0.1, 0.0, along) * (1.0 - smoothstep(1.0, 1.1, along));
+      // Preserve original rendering on opaque hair.
+      float partial = 1.0 - smoothstep(0.9, 0.99, alpha);
+      edgeResolve = onLine * onSegment * distinct * fieldsReady * nearBack * partial
+        * smoothstep(0.004, 0.04, edgeEvidence);
+      // Stay within the accepted, stabilized mask support. Do not multiply
+      // alpha by coverage again: that would leave the old dark hair in the mix.
+      edgeAlpha = min(alpha, edgeAllowed);
+      edgeHair = hairHere;
+    }
+  }
+
   if (uNatural == 1 && uFeather > 0.0 && max(cover, mixedIn) > 0.004) {
     // Soft outer edge: colour fades out over uFeather pixels toward the edge of the hair,
     // so flyaways blend in, and pulls back further where skin is right next to it
     // (forehead, temples, ears)
     float around = 0.0;
-    float skin = 0.0;
+    bool settledSkin = uPrecise == 1 && uLightShade == 1;
+    float skin = settledSkin ? steadySkin : 0.0;
     for (int i = 0; i < 8; i++) {
       float angle = float(i) * 0.785398;
       vec2 at = uv + vec2(cos(angle), sin(angle)) * uFeather * uTexel;
       around += coverAt(at);
-      if (uSkin.a > 0.0) skin = max(skin, skinLikeAt(at));
+      if (uSkin.a > 0.0 && !settledSkin) skin = max(skin, skinLikeAt(at));
     }
     // (uPullBack: 0.75 for most shades. Light shades pull back less: a light shade leaves any
     // hair tip it misses at the fringe and temples visibly dark. The skin test in HAIR_COVER
     // still keeps it off skin)
     float fade = smoothstep(0.1, 0.8, around / 8.0) * (1.0 - uPullBack * uSkin.a * skin);
+    // Real partial strands have nearby coverage or their own credible coverage.
+    // A detached mixed-pixel fringe has neither. Fade that fringe without applying
+    // the skin pull-back a second time or reducing the solid hair's colour.
+    float strandSupport = smoothstep(0.025, 0.3, max(around / 8.0, cover * 0.5));
     cover *= fade;
-    // (Light shades keep the hair share of mixed pixels recoloured right to the edge: faded,
-    // the old dark hair in them shows as a dark outline)
-    if (uLightShade == 0) mixedIn *= fade;
+    if (uLightShade == 1) mixedIn *= strandSupport;
+    else mixedIn *= fade;
   }
 
-  // No.7â€“9: a pixel the mask counts as partly hair takes the shade more fully, as most of it is
+  // No.7–9: a pixel the mask counts as partly hair takes the shade more fully, as most of it is
   // hair. Blending a light shade half-and-half with the dark hair beneath leaves a dark rim round
-  // the hair and dark tips; a dark shade hides that, so No.1â€“6 keep the plain soft edge
+  // the hair and dark tips; a dark shade hides that, so No.1–6 keep the plain soft edge
   float coverRaw = cover;
   if (uLiftShade == 1) cover = smoothstep(0.05, 0.55, cover);
 
   if (uProbe == 1) {
     // Test harness: r = how much of the pixel is coloured, g = the picture's brightness
-    outColour = vec4(clamp(cover + (1.0 - cover) * mixedIn, 0.0, 1.0) * uStrength, y, 0.0, 1.0);
+    float applied = mix(cover + (1.0 - cover) * mixedIn, edgeAlpha, edgeResolve);
+    outColour = vec4(clamp(applied, 0.0, 1.0) * uStrength, y, 0.0, 1.0);
     return;
   }
 
-  if (vUv.x < uSplit || max(cover, mixedIn) * uStrength < 0.004) {
+  if (vUv.x < uSplit || max(max(cover, mixedIn), edgeAlpha * edgeResolve) * uStrength < 0.004) {
     outColour = vec4(source, 1.0);
     return;
   }
@@ -2513,9 +2617,17 @@ void main() {
     colour = mix(vec3(lightness), colour, clamp((1.0 - lightness) / max(peak - lightness, 0.0001), 0.0, 1.0));
   }
 
-  outColour = vec4(mix(rest, clamp(colour, 0.0, 1.0), cover * uStrength), 1.0);
+  vec3 result = mix(rest, clamp(colour, 0.0, 1.0), cover * uStrength);
+  if (edgeResolve > 0.0) {
+    // Dye the foreground once. Lightening the already mixed camera pixel and
+    // adding mixedIn on top counts skin/background as bright hair, making a rim.
+    // Retain the original background contribution and swap only the hair part.
+    vec3 edgeTarget = lightShade(edgeHair, edgeHair, edgeHair, 1.0);
+    vec3 edgeResult = clamp(source + edgeAlpha * uStrength * (edgeTarget - edgeHair), 0.0, 1.0);
+    result = mix(result, edgeResult, edgeResolve);
+  }
+  outColour = vec4(result, 1.0);
 }`;
-
 ```
 
 ## `src/lib/ar/hair-try-on-engine.ts`
@@ -2561,6 +2673,7 @@ import {
 import { LUT_SIZE, buildToneLut, lightDenoise } from "./tone-curve";
 import { oklabLightness } from "./oklab";
 import { DEFAULT_TUNING, type TryOnTuning } from "./tuning";
+import { estimateMaskMotion } from "./mask-motion";
 
 /*
  * MediaPipe's runtime and model, served from public/mediapipe.
@@ -2609,7 +2722,7 @@ const CAMERA_DELAY = 1;
 const MIN_FRAME_MS = 26;
 /** The first model runs are slow while the GPU warms up; they're left out of the timings */
 const WARM_UP_RUNS = 4;
-/** Mask level (0â€“255) counted as hair when looking for stray patches */
+/** Mask level (0–255) counted as hair when looking for stray patches */
 const BLOB_LEVEL = 77;
 /**
  * The model's mask is smoothed against its previous answer only where the picture is still.
@@ -2665,7 +2778,7 @@ const DEFAULT_HAIR_L = DEFAULT_HAIR.map((v) => {
 
 /*
  * Light shades only (No.7 and lighter), where any hair the mask misses shows as a dark strand:
- *  - face skin caps the hair mask only where the model is surer of skin by this margin (0â€“255),
+ *  - face skin caps the hair mask only where the model is surer of skin by this margin (0–255),
  *    so thin fringe strands on the forehead keep their colour;
  *  - a small patch of hair inside the head's box and within NEAR_MAIN_HAIR mask pixels of the
  *    main head of hair is kept (a fringe the model saw as a separate piece).
@@ -2698,7 +2811,7 @@ export interface TryOnFrameInfo {
   /** True when the scene is too dark for a trustworthy colour */
   lowLight: boolean;
   /**
-   * The depth level the wearer's own hair looks like (1 = black â€¦ 10 = lightest blonde),
+   * The depth level the wearer's own hair looks like (1 = black … 10 = lightest blonde),
    * or null before it has been measured. An estimate, good to about a level either way.
    */
   hairLevel: number | null;
@@ -2751,7 +2864,7 @@ interface Roi {
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
-/** sRGB byte â†’ linear, with the same 2.2 power liftToShade uses (hair-shaders.ts) */
+/** sRGB byte → linear, with the same 2.2 power liftToShade uses (hair-shaders.ts) */
 const HAIR_LINEAR = Float32Array.from({ length: 256 }, (_, v) => Math.pow(v / 255, 2.2));
 
 function compile(gl: WebGL2RenderingContext, type: number, source: string): WebGLShader {
@@ -2812,6 +2925,7 @@ function quantiles(hist: ArrayLike<number>, total: number, qs: readonly number[]
 }
 
 const sameRoi = (a: Roi, b: Roi) => a.x === b.x && a.y === b.y && a.size === b.size;
+const IDENTITY_HISTORY = new Float32Array([1, 0, 0, 0, 1, 0, 0, 0, 1]);
 
 /** Shrinks a square mask by `radius` pixels (a minimum filter), in place. */
 function minFilter(values: Uint8Array, scratch: Uint8Array, radius: number) {
@@ -2882,6 +2996,47 @@ function recrop(from: Float32Array, to: Float32Array, side: number, previous: Ro
       const upper = from[o] + (from[o + 1] - from[o]) * tx;
       const lower = from[o + side] + (from[o + side + 1] - from[o + side]) * tx;
       to[i] = upper + (lower - upper) * ty;
+    }
+  }
+}
+
+/** Samples previous image-aligned history through a current-to-previous frame transform. */
+function reproject(
+  from: Float32Array,
+  to: Float32Array,
+  side: number,
+  previous: Roi,
+  current: Roi,
+  transform: Float32Array,
+  width: number,
+  height: number,
+  outside: number
+) {
+  if (sameRoi(previous, current) && transform.every((value, index) => value === IDENTITY_HISTORY[index])) {
+    to.set(from);
+    return;
+  }
+  for (let y = 0, i = 0; y < side; y++) {
+    const v = (current.y + ((y + 0.5) / side) * current.size) / height;
+    for (let x = 0; x < side; x++, i++) {
+      const u = (current.x + ((x + 0.5) / side) * current.size) / width;
+      const px = (transform[0] * u + transform[3] * v + transform[6]) * width;
+      const py = (transform[1] * u + transform[4] * v + transform[7]) * height;
+      const fx = ((px - previous.x) / previous.size) * side - 0.5;
+      const fy = ((py - previous.y) / previous.size) * side - 0.5;
+      if (fx < 0 || fy < 0 || fx > side - 1 || fy > side - 1) {
+        to[i] = outside;
+        continue;
+      }
+      const ix = Math.floor(fx);
+      const iy = Math.floor(fy);
+      const nx = Math.min(ix + 1, side - 1);
+      const ny = Math.min(iy + 1, side - 1);
+      const tx = fx - ix;
+      const ty = fy - iy;
+      const upper = from[iy * side + ix] * (1 - tx) + from[iy * side + nx] * tx;
+      const lower = from[ny * side + ix] * (1 - tx) + from[ny * side + nx] * tx;
+      to[i] = upper * (1 - ty) + lower * ty;
     }
   }
 }
@@ -3014,6 +3169,9 @@ export class HairTryOnEngine {
   // The head crop fed to the model
   private roiCanvas: HTMLCanvasElement;
   private roiCtx: CanvasRenderingContext2D;
+  /** Captured once per camera frame; retained until that frame's pending result is consumed. */
+  private cameraCanvas: HTMLCanvasElement;
+  private cameraCtx: CanvasRenderingContext2D;
   private roi: Roi = { x: 0, y: 0, size: 1 };
   /** The crop the current mask was made from (the crop itself may already have moved on) */
   private maskRoi: Roi = this.roi;
@@ -3033,6 +3191,9 @@ export class HairTryOnEngine {
   private cropChange = new Float32Array(MOVE_PIXELS);
   private cropRows = new Float32Array(MOVE_PIXELS);
   private prevCropRoi: Roi | null = null;
+  /** Image-derived motion for light-shade history; never inferred from a changing mask shape. */
+  private historyTransform = new Float32Array(IDENTITY_HISTORY);
+  private historyConfidence = 0;
   private moved = new Uint8Array(MOVE_PIXELS);
   private movedScratch = new Uint8Array(MOVE_PIXELS);
   /** Recent hair area in picture pixels (eased), and frames held in a row (see HOLD_SHRINK) */
@@ -3092,7 +3253,7 @@ export class HairTryOnEngine {
   /** Mean OKLab lightness of the wearer's hair, weighted by the mask and smoothed over frames */
   private hairMeanL = 0.25;
   /**
-   * For No.7â€“9 (liftToShade): mean linear luminance of the original picture inside the existing
+   * For No.7–9 (liftToShade): mean linear luminance of the original picture inside the existing
    * mask (read only), from a 32x32 downscale, every 6th camera frame, smoothed. Starts at 0.03.
    */
   private hairMeanLin = 0.03;
@@ -3103,7 +3264,7 @@ export class HairTryOnEngine {
   private hasHairMean = false;
   private blobLabels = new Int32Array(MASK_PIXELS);
   private blobStack = new Int32Array(MASK_PIXELS);
-  /** The model's face-skin mask (0â€“255, shrunk), in the crop faceRoi */
+  /** The model's face-skin mask (0–255, shrunk), in the crop faceRoi */
   private faceMask = new Uint8Array(MASK_PIXELS);
   private faceScratch = new Uint8Array(MASK_PIXELS);
   private faceRoi: Roi = this.roi;
@@ -3176,6 +3337,8 @@ export class HairTryOnEngine {
     this.roiCanvas.width = this.roiCanvas.height = MASK;
     this.roiCtx = this.roiCanvas.getContext("2d", { willReadFrequently: true, alpha: false })!;
     this.roiCtx.imageSmoothingQuality = "medium";
+    this.cameraCanvas = document.createElement("canvas");
+    this.cameraCtx = this.cameraCanvas.getContext("2d", { alpha: false })!;
     this.sceneCanvas = document.createElement("canvas");
     this.sceneCanvas.width = this.sceneCanvas.height = SCENE;
     this.sceneCtx = this.sceneCanvas.getContext("2d", { willReadFrequently: true, alpha: false })!;
@@ -3370,6 +3533,10 @@ export class HairTryOnEngine {
         "uFitLod",
         "uHold",
         "uGrowLod",
+        "uHistoryTransform",
+        "uHistoryConfidence",
+        "uFeather",
+        "uTexel",
         ...COVER_UNIFORMS,
       ]);
     } else {
@@ -3483,6 +3650,14 @@ export class HairTryOnEngine {
     }
     this.profile = profile;
     this.lutStale = true;
+    if (isLight !== wasLight) {
+      this.historyTransform.set(IDENTITY_HISTORY);
+      this.historyConfidence = 0;
+      // The light tracker uses 2x2 pixel means, while the established dark path samples
+      // every other pixel. Do not compare grids with different sample centres.
+      this.prevCropRoi = null;
+      this.steadyFresh = true;
+    }
     // Light shades keep fringe strands that the others leave out
     if (isLight !== wasLight && this.hasMatte) this.finishMask();
     this.requestDraw();
@@ -3500,7 +3675,7 @@ export class HairTryOnEngine {
     this.requestDraw();
   }
 
-  /** Shows the untouched picture left of `position` (0â€“1 across the canvas); null turns it off. */
+  /** Shows the untouched picture left of `position` (0–1 across the canvas); null turns it off. */
   setCompare(position: number | null) {
     this.split = position === null ? -1 : clamp(position, 0, 1);
     this.requestDraw();
@@ -3739,6 +3914,8 @@ export class HairTryOnEngine {
     this.roi = this.fullRoi(source);
     this.hasMatte = false;
     this.prevCropRoi = null;
+    this.historyTransform.set(IDENTITY_HISTORY);
+    this.historyConfidence = 0;
     this.hairAreaAverage = 0;
     this.heldFrames = 0;
     this.hasFace = false;
@@ -3792,15 +3969,15 @@ export class HairTryOnEngine {
         this.setSource({ ...source, width: video.videoWidth, height: video.videoHeight });
       }
       try {
-        // Copy the frame to the GPU before analysing it. Analysis can take longer than one
-        // camera frame, and copying afterwards would show a newer picture than the mask was
-        // made from, leaving colour trailing behind the hair whenever the head moves.
-        this.uploadFrame(this.source ?? source);
-        // The mask of the run started last frame, which is the picture now going on screen
+        // Finish the previous result before overwriting its captured picture. GPU readbacks
+        // can take longer than a camera frame, so copying the live video on either side of
+        // them would otherwise pair a mask with a different decoded video frame.
         let modelMs = this.collectPending();
+        const captured = this.captureCameraFrame(this.source ?? source);
+        this.uploadFrame(captured);
         // The face mask and measurements come every other run (see readMasks)
         const t = performance.now();
-        this.analyse(true, this.modelRuns % 2 === 0, true);
+        this.analyse(true, this.modelRuns % 2 === 0, true, captured);
         modelMs += performance.now() - t;
         this.modelRuns++;
         this.draw(true);
@@ -3819,6 +3996,16 @@ export class HairTryOnEngine {
     }
     this.scheduleFrame();
   };
+
+  /** One immutable input for display, both segmentation models, and later measurements. */
+  private captureCameraFrame(source: Source): Source {
+    if (this.cameraCanvas.width !== source.width || this.cameraCanvas.height !== source.height) {
+      this.cameraCanvas.width = source.width;
+      this.cameraCanvas.height = source.height;
+    }
+    this.cameraCtx.drawImage(source.element, 0, 0, source.width, source.height);
+    return { ...source, element: this.cameraCanvas };
+  }
 
   /** Reads the mask of the model run started on the previous frame; returns the ms it took. */
   private collectPending(): number {
@@ -3924,8 +4111,7 @@ export class HairTryOnEngine {
    * Runs the model on the head crop, then updates the mask, the crop and (optionally) the
    * measurements. `later`: only start it; its mask is read by collectPending next frame.
    */
-  private analyse(steady: boolean, measure: boolean, later = false) {
-    const source = this.source;
+  private analyse(steady: boolean, measure: boolean, later = false, source = this.source) {
     const segmenter = this.segmenter;
     if (!source || !segmenter) return;
 
@@ -3991,18 +4177,26 @@ export class HairTryOnEngine {
       this.probeRoi = this.roi;
       this.probeReady = true;
     }
-    // Each mask read back stalls the GPU for a few milliseconds, so the face and body masks
-    // are fetched only on the frames that measure (every other camera frame)
-    const face = measure ? masks[this.faceIndex]?.getAsFloat32Array() : undefined;
+    // Light shades need current face boundaries every frame: reusing the previous position
+    // on alternate frames clips/reveals a moving fringe. Tone/body measurements keep their
+    // existing cadence, as does the face mask for shades 1-6.
+    const face = measure || this.lightMode ? masks[this.faceIndex]?.getAsFloat32Array() : undefined;
     const matte = this.matte;
     const bytes = this.maskBytes;
     const blend = steady && this.hasMatte;
     // The crop this mask was made from (still in roiCanvas: the next one is drawn after this)
     const crop = steady ? this.roiCtx.getImageData(0, 0, MASK, MASK).data : null;
-    const moved = crop ? this.markMoved(crop) : null;
+    const moved = crop ? this.markMoved(crop, hair, source) : null;
     // The last mask, moved and scaled to where the hair is now, so smoothing against it doesn't
     // pull the colour back to where the head was
-    const held = blend ? this.followHead(hair) : false;
+    // A changing segmentation centroid is not evidence of head movement. Light shades use
+    // motion measured from the picture itself and never freeze an unaligned mask on dropout.
+    const held = blend && !this.lightMode ? this.followHead(hair) : false;
+    if (blend && this.lightMode && this.historyConfidence > 0) {
+      // setRoi has already carried the CPU history into this.roi, so both grids use it.
+      reproject(matte, this.matteScratch, MASK, this.roi, this.roi, this.historyTransform, source.width, source.height, 0);
+      matte.set(this.matteScratch);
+    }
 
     let x0 = MASK;
     let y0 = MASK;
@@ -4016,7 +4210,7 @@ export class HairTryOnEngine {
         let value = now;
         if (held) {
           value = matte[i];
-        } else if (blend && !moved?.[(y >> 1) * MOVE_SIDE + (x >> 1)]) {
+        } else if (blend && (!this.lightMode || this.historyConfidence > 0) && !moved?.[(y >> 1) * MOVE_SIDE + (x >> 1)]) {
           // Where the picture is still: follow a big change at once (something came in front of
           // the hair) and smooth small ones (the model wavering). The smoothing can be firm
           // because the drawing passes re-fit the mask's edge to each new picture anyway.
@@ -4024,7 +4218,14 @@ export class HairTryOnEngine {
           const before = matte[i];
           const change = now - before;
           const size = change < 0 ? -change : change;
-          if (size <= 0.35) value = before + change * (0.3 + size * 2);
+          if (size <= 0.35) {
+            if (this.lightMode) {
+              const keep = (1 - (0.3 + size * 2)) * this.historyConfidence;
+              value = now + (before - now) * keep;
+            } else {
+              value = before + change * (0.3 + size * 2);
+            }
+          }
         }
         matte[i] = value;
 
@@ -4135,20 +4336,49 @@ export class HairTryOnEngine {
    * Which mask pixels the picture moved under since the model's last run (see MOVE_LEVEL), from
    * the crop the model saw. Null the first time, when there is nothing to compare with.
    */
-  private markMoved(crop: Uint8ClampedArray): Uint8Array | null {
+  private markMoved(crop: Uint8ClampedArray, hair: Float32Array, source: Source): Uint8Array | null {
     const luma = this.cropLuma;
-    // Every other crop pixel each way (MOVE_SIDE x MOVE_SIDE)
+    // Light tracking uses centred 2x2 means to match its pixel-centre coordinate system
+    // and reduce aliasing. Preserve the established every-other-pixel path for shades 1-6.
     for (let y = 0, j = 0; y < MOVE_SIDE; y++) {
       for (let x = 0; x < MOVE_SIDE; x++, j++) {
         const i = (y * 2 * MASK + x * 2) * 4;
-        luma[j] = (crop[i] * 77 + crop[i + 1] * 150 + crop[i + 2] * 29) >> 8;
+        if (this.lightMode) {
+          const below = i + MASK * 4;
+          const r = crop[i] + crop[i + 4] + crop[below] + crop[below + 4];
+          const g = crop[i + 1] + crop[i + 5] + crop[below + 1] + crop[below + 5];
+          const b = crop[i + 2] + crop[i + 6] + crop[below + 2] + crop[below + 6];
+          luma[j] = (r * 77 + g * 150 + b * 29) / 1024;
+        } else {
+          luma[j] = (crop[i] * 77 + crop[i + 1] * 150 + crop[i + 2] * 29) >> 8;
+        }
       }
     }
     const had = this.prevCropRoi;
     let result: Uint8Array | null = null;
+    this.historyTransform.set(IDENTITY_HISTORY);
+    this.historyConfidence = 0;
     if (had) {
       let prev = this.prevCropLuma;
-      if (!sameRoi(had, this.roi)) {
+      if (this.lightMode) {
+        const motion = estimateMaskMotion({
+          current: luma,
+          previous: this.prevCropLuma,
+          side: MOVE_SIDE,
+          currentRoi: this.roi,
+          previousRoi: had,
+          frameWidth: source.width,
+          frameHeight: source.height,
+          hair,
+          hairSide: MASK,
+        });
+        this.historyTransform.set(motion.transform);
+        this.historyConfidence = clamp(motion.confidence, 0, 1);
+      }
+      if (this.lightMode && this.historyConfidence > 0) {
+        reproject(prev, this.cropScratch, MOVE_SIDE, had, this.roi, this.historyTransform, source.width, source.height, -1000);
+        prev = this.cropScratch;
+      } else if (!sameRoi(had, this.roi)) {
         // The crop moved: compare like with like (anything new at the edge counts as moving)
         recrop(prev, this.cropScratch, MOVE_SIDE, had, this.roi, -1000);
         prev = this.cropScratch;
@@ -4259,12 +4489,12 @@ export class HairTryOnEngine {
 
   /**
    * Keeps the drawn mask off face skin: wherever the model is surer of face skin (its face
-   * mask shrunk by about 3 px) than of hair, the hair mask is held to 1 âˆ’ that certainty.
+   * mask shrunk by about 3 px) than of hair, the hair mask is held to 1 − that certainty.
    * Hair lying on the forehead, which the model marks as hair, keeps its colour.
    * This part keeps the shrunk face mask; applySkin uses it.
    */
   private updateFace(face: Float32Array | undefined) {
-    // The face mask arrives every other frame; it is kept, in the crop it was made for
+    // The face mask arrives each light-shade frame (alternate frames otherwise).
     if (face) {
       const keep = this.faceMask;
       for (let i = 0; i < MASK_PIXELS; i++) keep[i] = (face[i] > 0 ? Math.min(face[i], 1) : 0) * 255;
@@ -4275,14 +4505,24 @@ export class HairTryOnEngine {
     }
   }
 
-  /** See updateFace: holds the hair mask to 1 âˆ’ face-skin certainty where skin is surer. */
+  /** See updateFace: holds the hair mask to 1 − face-skin certainty where skin is surer. */
   private applySkin(bytes: Uint8Array) {
     if (!this.hasFace || !sameRoi(this.faceRoi, this.maskRoi)) return;
     const skin = this.faceMask;
-    // Light shades: only where skin is surer by a clear margin, so fringe strands survive
-    const margin = this.lightMode ? SKIN_MARGIN : 0;
+    // Light shades fade across the existing confidence margin instead of toggling a hard
+    // cap on/off when hair and skin scores wobble by a single quantized level.
+    if (this.lightMode) {
+      for (let i = 0; i < MASK_PIXELS; i++) {
+        const before = bytes[i];
+        const t = clamp((skin[i] - before - (SKIN_MARGIN - 12)) / 24, 0, 1);
+        const veto = t * t * (3 - 2 * t);
+        const capped = Math.min(before, 255 - skin[i]);
+        bytes[i] = Math.round(before + (capped - before) * veto);
+      }
+      return;
+    }
     for (let i = 0; i < MASK_PIXELS; i++) {
-      if (skin[i] > bytes[i] + margin) bytes[i] = Math.min(bytes[i], 255 - skin[i]);
+      if (skin[i] > bytes[i]) bytes[i] = Math.min(bytes[i], 255 - skin[i]);
     }
   }
 
@@ -4963,6 +5203,10 @@ export class HairTryOnEngine {
     gl.uniform1f(uniforms.uGrowLod, clamp(Math.log2(LIGHT_GROW / (source.width / Math.max(this.fieldsWidth, 1))), 0, 3));
     // A photo, or the first camera frame, has nothing earlier to blend with
     gl.uniform1f(uniforms.uHold, this.steadyFresh || source.kind !== "camera" ? 0 : STEADY_HOLD);
+    gl.uniformMatrix3fv(uniforms.uHistoryTransform, false, this.historyTransform);
+    gl.uniform1f(uniforms.uHistoryConfidence, this.historyConfidence);
+    gl.uniform1f(uniforms.uFeather, LIGHT_FEATHER);
+    gl.uniform2f(uniforms.uTexel, 1 / source.width, 1 / source.height);
     this.setCoverUniforms(gl, uniforms);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
 
@@ -5191,7 +5435,7 @@ export class HairTryOnEngine {
     gl.uniform1f(uniforms.uLightDetail, tuning.lightDetail);
     gl.uniform1f(uniforms.uEdgeCapL, this.hairL[4]);
     gl.uniform1f(uniforms.uLightDenoise, lightDenoise(this.hairL[3]));
-    // ?oldLift comparison: No.7â€“9 by liftToShade instead
+    // ?oldLift comparison: No.7–9 by liftToShade instead
     const lift = profile?.kind === "colour" && profile.lift === true && profile.liftRgb ? profile.liftRgb : undefined;
     gl.uniform1f(uniforms.uPullBack, light ? tuning.lightPullBack : lift ? 0.25 : 0.75);
     gl.uniform1i(uniforms.uLiftShade, lift ? 1 : 0);
@@ -5202,7 +5446,299 @@ export class HairTryOnEngine {
     gl.uniform2f(uniforms.uTexel, 1 / source.width, 1 / source.height);
   }
 }
+```
 
+## `src/lib/ar/mask-motion.ts`
+
+```ts
+/**
+ * Image-derived motion for the light-shade matte. Segmentation confidence is only used
+ * to choose hair patches; a changing segmentation outline must never move the history.
+ *
+ * All coordinates, including frame UV, run top to bottom. This is a small, bounded
+ * patch tracker, not a face-landmark model. It returns zero confidence on an ambiguous
+ * match, a scene change or motion outside its search range, so callers can release
+ * history instead of keeping a detached silhouette.
+ */
+
+interface Crop {
+  x: number;
+  y: number;
+  size: number;
+}
+
+export interface MaskMotionInput {
+  current: Float32Array;
+  previous: Float32Array;
+  side: number;
+  currentRoi: Crop;
+  previousRoi: Crop;
+  frameWidth: number;
+  frameHeight: number;
+  hair: Float32Array;
+  hairSide: number;
+}
+
+export interface MaskMotion {
+  /** Column-major matrix: current full-frame UV -> previous full-frame UV. */
+  transform: Float32Array;
+  confidence: number;
+  /** Mean patch intensity error in 0–255 luminance units. */
+  residual: number;
+  samples: number;
+}
+
+interface Match {
+  x: number;
+  y: number;
+  px: number;
+  py: number;
+  error: number;
+}
+
+interface Similarity {
+  a: number;
+  b: number;
+  tx: number;
+  ty: number;
+}
+
+const identity = () => new Float32Array([1, 0, 0, 0, 1, 0, 0, 0, 1]);
+const clamp01 = (x: number) => Math.max(0, Math.min(1, x));
+const OFFSETS = [-2, 0, 2] as const;
+const MAX_FEATURES = 36;
+const SEARCH = 10;
+const INLIER = 1.15;
+
+/** Outside an image is unknown; edge clamping would make false stationary matches. */
+function sample(image: Float32Array, side: number, x: number, y: number): number {
+  if (x < 0 || y < 0 || x >= side - 1 || y >= side - 1) return NaN;
+  const ix = Math.floor(x);
+  const iy = Math.floor(y);
+  const fx = x - ix;
+  const fy = y - iy;
+  const i = iy * side + ix;
+  return (image[i] * (1 - fx) + image[i + 1] * fx) * (1 - fy)
+    + (image[i + side] * (1 - fx) + image[i + side + 1] * fx) * fy;
+}
+
+function plausible(model: Similarity): boolean {
+  const scale = Math.hypot(model.a, model.b);
+  return scale >= 0.8 && scale <= 1.25 && Math.abs(Math.atan2(model.b, model.a)) < 0.35;
+}
+
+function error2(model: Similarity, match: Match): number {
+  const dx = model.a * match.x - model.b * match.y + model.tx - match.px;
+  const dy = model.b * match.x + model.a * match.y + model.ty - match.py;
+  return dx * dx + dy * dy;
+}
+
+function fit(matches: Match[]): Similarity | null {
+  let x = 0, y = 0, px = 0, py = 0;
+  for (const m of matches) {
+    x += m.x; y += m.y; px += m.px; py += m.py;
+  }
+  const n = matches.length;
+  if (n < 2) return null;
+  x /= n; y /= n; px /= n; py /= n;
+  let den = 0, real = 0, imag = 0;
+  for (const m of matches) {
+    const dx = m.x - x, dy = m.y - y;
+    const dpx = m.px - px, dpy = m.py - py;
+    den += dx * dx + dy * dy;
+    real += dx * dpx + dy * dpy;
+    imag += dx * dpy - dy * dpx;
+  }
+  if (den < 16) return null;
+  const a = real / den, b = imag / den;
+  return { a, b, tx: px - a * x + b * y, ty: py - b * x - a * y };
+}
+
+/** Kept pure so crop changes, scale, roll and failure cases can be tested offline. */
+export function estimateMaskMotion(input: MaskMotionInput): MaskMotion {
+  const { current, previous, side, currentRoi, previousRoi, frameWidth, frameHeight, hair, hairSide } = input;
+  const failed = (residual = 255, samples = 0): MaskMotion => ({ transform: identity(), confidence: 0, residual, samples });
+  if (![side, hairSide, currentRoi.x, currentRoi.y, currentRoi.size, previousRoi.x, previousRoi.y,
+    previousRoi.size, frameWidth, frameHeight].every(Number.isFinite)
+    || !Number.isInteger(side) || !Number.isInteger(hairSide)
+    || side < 16 || current.length !== side * side || previous.length !== side * side
+    || hair.length !== hairSide * hairSide || hairSide < 1 || currentRoi.size <= 0
+    || previousRoi.size <= 0 || frameWidth <= 0 || frameHeight <= 0) return failed();
+
+  const unit = currentRoi.size / side;
+  const previousUnit = previousRoi.size / side;
+  const ratio = unit / previousUnit;
+  const baseX = (x: number) => (currentRoi.x + (x + 0.5) * unit - previousRoi.x) / previousUnit - 0.5;
+  const baseY = (y: number) => (currentRoi.y + (y + 0.5) * unit - previousRoi.y) / previousUnit - 0.5;
+  const support = (x: number, y: number) => {
+    const mx = Math.min(hairSide - 1, Math.floor((x + 0.5) * hairSide / side));
+    const my = Math.min(hairSide - 1, Math.floor((y + 0.5) * hairSide / side));
+    return hair[my * hairSide + mx] > 0.1;
+  };
+
+  // Static evidence is separate from tracking failure. This also handles a smooth
+  // stationary head with too few corners to fit a transform. Remove only a common
+  // exposure offset; localized changes still prevent the static shortcut.
+  const differences: number[] = [];
+  for (let y = 3; y < side - 3; y += 3) {
+    for (let x = 3; x < side - 3; x += 3) {
+      if (!support(x, y)) continue;
+      const value = sample(previous, side, baseX(x), baseY(y));
+      const now = current[y * side + x];
+      if (Number.isFinite(value) && Number.isFinite(now)) differences.push(now - value);
+    }
+  }
+  if (differences.length < 16) return failed();
+  const exposure = differences.reduce((sum, value) => sum + value, 0) / differences.length;
+  const residuals = differences.map((value) => Math.abs(value - exposure)).sort((a, b) => a - b);
+  const stillError = residuals.reduce((sum, value) => sum + value, 0) / residuals.length;
+  if (Math.abs(exposure) < 12 && stillError < 1.25 && residuals[Math.floor(residuals.length * 0.9)] < 3) {
+    return { transform: identity(), confidence: 0.9, residual: stillError, samples: differences.length };
+  }
+
+  // Pick a corner in each small cell, then cap work. The minimum structure-tensor
+  // eigenvalue rejects a single straight strand which cannot locate motion along itself.
+  const features: { x: number; y: number; score: number }[] = [];
+  const cell = Math.max(6, Math.floor(side / 14));
+  for (let cy = 4; cy < side - 4; cy += cell) {
+    for (let cx = 4; cx < side - 4; cx += cell) {
+      let best = { x: 0, y: 0, score: 20 };
+      for (let y = cy; y < Math.min(cy + cell, side - 4); y += 2) {
+        for (let x = cx; x < Math.min(cx + cell, side - 4); x += 2) {
+          if (!support(x, y)) continue;
+          let xx = 0, yy = 0, xy = 0;
+          for (let dy = -1; dy <= 1; dy++) {
+            for (let dx = -1; dx <= 1; dx++) {
+              const i = (y + dy) * side + x + dx;
+              const gx = (current[i + 1] - current[i - 1]) * 0.5;
+              const gy = (current[i + side] - current[i - side]) * 0.5;
+              xx += gx * gx; yy += gy * gy; xy += gx * gy;
+            }
+          }
+          const score = (xx + yy - Math.sqrt((xx - yy) ** 2 + 4 * xy * xy)) / 18;
+          if (score > best.score) best = { x, y, score };
+        }
+      }
+      if (best.score > 20) features.push(best);
+    }
+  }
+  features.sort((a, b) => b.score - a.score);
+  const matches: Match[] = [];
+  for (const feature of features.slice(0, MAX_FEATURES)) {
+    const { x, y } = feature;
+    const patch: number[] = [];
+    for (const dy of OFFSETS) for (const dx of OFFSETS) patch.push(current[(y + dy) * side + x + dx]);
+    const mean = patch.reduce((sum, value) => sum + value, 0) / patch.length;
+    for (let i = 0; i < patch.length; i++) patch[i] -= mean;
+    const variance = patch.reduce((sum, value) => sum + value * value, 0) / patch.length;
+    if (variance < 35) continue;
+    const bx = baseX(x), by = baseY(y);
+    const scoreAt = (px: number, py: number) => {
+      if (px < 2 * ratio || py < 2 * ratio || px >= side - 1 - 2 * ratio || py >= side - 1 - 2 * ratio) return Infinity;
+      let sum = 0, squared = 0, i = 0;
+      for (const dy of OFFSETS) {
+        for (const dx of OFFSETS) {
+          const delta = sample(previous, side, px + dx * ratio, py + dy * ratio) - patch[i++];
+          sum += delta; squared += delta * delta;
+        }
+      }
+      return Math.max(0, squared / patch.length - (sum / patch.length) ** 2);
+    };
+    let bestX = bx, bestY = by, best = scoreAt(bx, by);
+    const candidates: { x: number; y: number; score: number }[] = [];
+    for (let dy = -SEARCH; dy <= SEARCH; dy += 2) {
+      for (let dx = -SEARCH; dx <= SEARCH; dx += 2) {
+        const score = scoreAt(bx + dx, by + dy);
+        candidates.push({ x: bx + dx, y: by + dy, score });
+        if (score < best) { best = score; bestX = bx + dx; bestY = by + dy; }
+      }
+    }
+    // Refine several coarse candidates. The true match may lie on an odd pixel,
+    // between two coarse samples; refining only the winning coarse cell can lock
+    // onto an unrelated strand with a deceptively good nine-sample score.
+    candidates.sort((one, two) => one.score - two.score);
+    for (const candidate of candidates.slice(0, 4)) {
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          const px = candidate.x + dx, py = candidate.y + dy;
+          const score = scoreAt(px, py);
+          if (score < best) { best = score; bestX = px; bestY = py; }
+        }
+      }
+    }
+    // Subpixel refinement around a fixed best location at each level.
+    for (const step of [1, 0.5, 0.25]) {
+      const ox = bestX, oy = bestY;
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          const px = ox + dx * step, py = oy + dy * step;
+          const score = scoreAt(px, py);
+          if (score < best) { best = score; bestX = px; bestY = py; }
+        }
+      }
+    }
+    let alternative = Infinity;
+    for (const candidate of candidates) {
+      if (Math.hypot(candidate.x - bestX, candidate.y - bestY) > 3) alternative = Math.min(alternative, candidate.score);
+    }
+    // Reject repeated texture and patches that no longer resemble the previous image.
+    if (!Number.isFinite(best) || best > 144 || best > variance * 0.35
+      || alternative < best * 1.3 + 4 || Math.hypot(bestX - bx, bestY - by) > SEARCH + 1) continue;
+    matches.push({
+      x, y,
+      px: (previousRoi.x + (bestX + 0.5) * previousUnit - currentRoi.x) / unit - 0.5,
+      py: (previousRoi.y + (bestY + 0.5) * previousUnit - currentRoi.y) / unit - 0.5,
+      error: Math.sqrt(best),
+    });
+  }
+  if (matches.length < 5) return failed(stillError, matches.length);
+
+  // Deterministic consensus: an occluding hand or a mismatched strand cannot drag the
+  // whole mask. Fit translation, scale and roll together; do not smooth the transform
+  // itself, which would introduce lag behind a genuinely moving head.
+  let inliers: Match[] = [];
+  let bestError = Infinity;
+  for (let i = 0; i < matches.length; i++) {
+    for (let j = i + 1; j < matches.length; j++) {
+      const one = matches[i], two = matches[j];
+      if (Math.hypot(one.x - two.x, one.y - two.y) < 12) continue;
+      const model = fit([one, two]);
+      if (!model || !plausible(model)) continue;
+      const agree = matches.filter((match) => error2(model, match) <= INLIER * INLIER);
+      const error = agree.reduce((sum, match) => sum + error2(model, match), 0);
+      if (agree.length > inliers.length || (agree.length === inliers.length && error < bestError)) {
+        inliers = agree; bestError = error;
+      }
+    }
+  }
+  if (inliers.length < 5 || inliers.length < matches.length * 0.55) return failed(stillError, matches.length);
+  let model = fit(inliers);
+  if (!model || !plausible(model)) return failed(stillError, matches.length);
+  inliers = matches.filter((match) => error2(model!, match) <= INLIER * INLIER);
+  model = fit(inliers);
+  if (!model || !plausible(model)) return failed(stillError, matches.length);
+  const spatialError = Math.sqrt(inliers.reduce((sum, match) => sum + error2(model!, match), 0) / inliers.length);
+  const residual = inliers.reduce((sum, match) => sum + match.error, 0) / inliers.length;
+  const xs = inliers.map((match) => match.x), ys = inliers.map((match) => match.y);
+  const spread = Math.hypot(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
+  if (spread < 16 || spatialError > 0.9) return failed(residual, inliers.length);
+
+  const { a, b, tx, ty } = model;
+  const offsetX = currentRoi.x - a * currentRoi.x + b * currentRoi.y + unit * (tx + 0.5 - 0.5 * a + 0.5 * b);
+  const offsetY = currentRoi.y - b * currentRoi.x - a * currentRoi.y + unit * (ty + 0.5 - 0.5 * b - 0.5 * a);
+  const confidence = clamp01(inliers.length / 12) * clamp01(inliers.length / matches.length)
+    * clamp01(1 - spatialError / 2) * clamp01(1 - residual / 20);
+  return {
+    transform: new Float32Array([
+      a, b * frameWidth / frameHeight, 0,
+      -b * frameHeight / frameWidth, a, 0,
+      offsetX / frameWidth, offsetY / frameHeight, 1,
+    ]),
+    confidence,
+    residual,
+    samples: inliers.length,
+  };
+}
 ```
 
 ## `src/lib/ar/oklab.ts`
@@ -5210,8 +5746,8 @@ export class HairTryOnEngine {
 ```ts
 /**
  * OKLab, the colour space the dye blend works in (see `natural` in hair-shaders.ts).
- * L runs 0â€“1; a and b are the greenâ€“red and blueâ€“yellow axes. Chroma is the length of
- * (a, b) and hue its angle (about 60Â° is golden brown, lower is redder).
+ * L runs 0–1; a and b are the green–red and blue–yellow axes. Chroma is the length of
+ * (a, b) and hue its angle (about 60° is golden brown, lower is redder).
  */
 
 import type { Rgb } from "./shade-profiles";
@@ -5224,7 +5760,7 @@ export function rgbToOklab(rgb: ArrayLike<number>): OkLab {
   return linearToOklab([toLinear(rgb[0]), toLinear(rgb[1]), toLinear(rgb[2])]);
 }
 
-/** OKLab of a colour given in linear light (0â€“1, not gamma-encoded). */
+/** OKLab of a colour given in linear light (0–1, not gamma-encoded). */
 export function linearToOklab(rgb: ArrayLike<number>): OkLab {
   const r = rgb[0];
   const g = rgb[1];
@@ -5251,7 +5787,7 @@ export function oklchOf(colour: Rgb): OkLch {
   return { L, C: Math.hypot(a, b), h: Math.atan2(b, a) };
 }
 
-/** OKLab lightness of an sRGB colour given as 0â€“255 bytes, via a lookup of the linear values. */
+/** OKLab lightness of an sRGB colour given as 0–255 bytes, via a lookup of the linear values. */
 const LINEAR = Float32Array.from({ length: 256 }, (_, v) => toLinear(v / 255));
 export function oklabLightness(r: number, g: number, b: number): number {
   const lr = LINEAR[r];
@@ -5262,7 +5798,6 @@ export function oklabLightness(r: number, g: number, b: number): number {
   const s = Math.cbrt(0.0883024619 * lr + 0.2817188376 * lg + 0.6299787005 * lb);
   return 0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s;
 }
-
 ```
 
 ## `src/lib/ar/shade-profiles.ts`
@@ -5291,7 +5826,7 @@ export type Rgb = [number, number, number];
 export interface HairShadeProfile {
   /** "colour" replaces the hair's tone; "gloss" keeps it and only adds shine (No.0/0 Clear) */
   kind: "colour" | "gloss";
-  /** Seven tones as worn, from deepest shadow to brightest highlight (sRGB, 0â€“1) */
+  /** Seven tones as worn, from deepest shadow to brightest highlight (sRGB, 0–1) */
   stops: Rgb[];
   /**
    * true: dye on real hair, laid over by colour transfer (see `natural` in hair-shaders.ts)
@@ -5316,13 +5851,13 @@ export interface HairShadeProfile {
   /**
    * Comparison only (page opened with ?oldLift): No.7, No.8, No.9 drawn by the earlier
    * liftToShade in hair-shaders.ts, which lifts the hair onto `liftRgb` (the catalogue colour,
-   * sRGB 0â€“1) in linear light.
+   * sRGB 0–1) in linear light.
    */
   lift?: boolean;
   liftRgb?: Rgb;
 }
 
-/** ?oldLift in the address: draw No.7â€“9 the earlier way, for side-by-side comparison */
+/** ?oldLift in the address: draw No.7–9 the earlier way, for side-by-side comparison */
 const OLD_LIFT = typeof window !== "undefined" && new URLSearchParams(window.location.search).has("oldLift");
 
 /** The shades drawn by liftToShade under ?oldLift, and their catalogue colours */
@@ -5377,7 +5912,7 @@ function hexToRgb(hex: string): Rgb | null {
 }
 
 /**
- * Tones of each shade as worn, shadow â†’ highlight. Measured by running the
+ * Tones of each shade as worn, shadow → highlight. Measured by running the
  * try-on's own hair segmentation over the on-model photo of each shade and
  * averaging the hair pixels around each of STOP_QUANTILES.
  */
@@ -5415,7 +5950,7 @@ const LEVEL_TONES: [level: number, tone: number][] = [
 ];
 
 /**
- * The depth level (1 = black â€¦ 10 = lightest blonde) that hair of the given
+ * The depth level (1 = black … 10 = lightest blonde) that hair of the given
  * brightness looks like. `tone` is the brightness of the wearer's darker,
  * pigmented hair, already divided by how brightly their scene is lit. It is an
  * estimate from a camera picture: good to about a level either way.
@@ -5484,7 +6019,7 @@ function tonesFromHex(hex: string): Rgb[] {
   );
 }
 
-/** Reads a swatch photo's own tones, shadow â†’ highlight; null if it can't be read. */
+/** Reads a swatch photo's own tones, shadow → highlight; null if it can't be read. */
 async function readSwatchTones(url: string): Promise<Rgb[] | null> {
   try {
     const image = new Image();
@@ -5598,7 +6133,6 @@ export function loadSwatchProfile(shade: ProfiledShade): Promise<HairShadeProfil
   }
   return pending;
 }
-
 ```
 
 ## `src/lib/ar/tone-curve.ts`
@@ -5646,7 +6180,7 @@ const MIN_SLOPE = 0.25;
 const BLACK_LIFT = 0.3;
 
 export interface ToneInputs {
-  /** Brightness of the wearer's hair at each of STOP_QUANTILES (0â€“1) */
+  /** Brightness of the wearer's hair at each of STOP_QUANTILES (0–1) */
   hair: ArrayLike<number>;
   /** How well lit the scene is, relative to the photos the shade tones were measured from (1 = the same) */
   exposure: number;
@@ -5659,7 +6193,7 @@ export interface ToneInputs {
 }
 
 export interface ToneResult {
-  /** 0â€“0.7: how much to smooth pixel noise before recolouring (higher when lightening dark hair) */
+  /** 0–0.7: how much to smooth pixel noise before recolouring (higher when lightening dark hair) */
   denoise: number;
 }
 
@@ -5670,7 +6204,7 @@ const smoothstep = (a: number, b: number, v: number) => {
 };
 
 /**
- * Colour of the shade at a given brightness, following its shadow â†’ highlight tones.
+ * Colour of the shade at a given brightness, following its shadow → highlight tones.
  * `shineFade` is how far the brightest shine fades toward the colour of the light.
  */
 function shadeColourAt(stops: Rgb[], lumas: number[], y: number, shineFade: number, out: Rgb) {
@@ -5703,7 +6237,7 @@ function shadeColourAt(stops: Rgb[], lumas: number[], y: number, shineFade: numb
 }
 
 /**
- * Fills `out` (LUT_SIZE Ã— RGBA, 0â€“1 floats).
+ * Fills `out` (LUT_SIZE × RGBA, 0–1 floats).
  *
  * Colour shades: RGB is the recoloured pixel and A its brightness.
  * Gloss (Clear): RGB is unused and A is a brightness change around 0.5
@@ -5815,7 +6349,7 @@ export function buildToneLut(profile: HairShadeProfile, inputs: ToneInputs, out:
   const colour: Rgb = [0, 0, 0];
   for (let x = 0; x < LUT_SIZE; x++) {
     const lit = curve[x];
-    // The shade's colour at this point of its shadow â†’ highlight range
+    // The shade's colour at this point of its shadow → highlight range
     shadeColourAt(stops, lumas, lit / scale, shineFade, colour);
 
     // Tinted by the scene's light, keeping its brightness on the curve
@@ -5848,19 +6382,19 @@ export function buildToneLut(profile: HairShadeProfile, inputs: ToneInputs, out:
 }
 
 /**
- * Light shades: 0â€“0.7, how grainy the wearer's hair is likely to be, from its median OKLab
+ * Light shades: 0–0.7, how grainy the wearer's hair is likely to be, from its median OKLab
  * lightness. Hair this dark (under about 0.2) carries more camera grain than strand detail,
  * and stretching it up to a light shade would make the grain plain.
  */
 export const lightDenoise = (hairMedianL: number) => clamp((0.21 - hairMedianL) / 0.1, 0, 0.7);
 
-/** OKLab a and b are stored in the light table as 0.5 + LIGHT_AB_SCALE Ã— value (see lightShade) */
+/** OKLab a and b are stored in the light table as 0.5 + LIGHT_AB_SCALE × value (see lightShade) */
 export const LIGHT_AB_SCALE = 5;
 
 /**
  * Hue range (OKLab, radians) a light shade's tones are held to: golden blonde, clear of the
- * redder, peach hues of skin. The measured worn tones run 55â€“67Â°; their golden highlights
- * (No.7 reaches 67Â°) are kept, their reddest shadows lifted to 58Â°.
+ * redder, peach hues of skin. The measured worn tones run 55–67°; their golden highlights
+ * (No.7 reaches 67°) are kept, their reddest shadows lifted to 58°.
  */
 const LIGHT_HUE_MIN = (58 * Math.PI) / 180;
 const LIGHT_HUE_MAX = (67 * Math.PI) / 180;
@@ -5977,7 +6511,6 @@ function buildLightLut(profile: HairShadeProfile, inputs: ToneInputs, out: Float
     out[o + 3] = 1;
   }
 }
-
 ```
 
 ## `src/lib/ar/tuning.ts`
@@ -6004,14 +6537,14 @@ export interface TryOnTuning {
   feather: number;
   /**
    * Light shades (No.7 and lighter): how far the hair's shadows, mids and highlights move
-   * from where the wearer's own sit toward where the shade puts them when worn (0â€“1)
+   * from where the wearer's own sit toward where the shade puts them when worn (0–1)
    */
   lightLift: number;
   /** Light shades: how much of the recoloured hair replaces the original */
   lightStrength: number;
   /** Light shades: strand detail given back on top of the lightened hair (1 = as it was) */
   lightDetail: number;
-  /** Light shades: how far the colour pulls back from the hair's edge next to skin (0â€“1) */
+  /** Light shades: how far the colour pulls back from the hair's edge next to skin (0–1) */
   lightPullBack: number;
 }
 
@@ -6040,7 +6573,6 @@ export const TUNING_SLIDERS: { key: keyof TryOnTuning; label: string; min: numbe
   { key: "lightDetail", label: "Light shades: strand detail", min: 0.8, max: 1.6, step: 0.01 },
   { key: "lightPullBack", label: "Light shades: edge pull-back at skin", min: 0, max: 1, step: 0.01 },
 ];
-
 ```
 
 ## `src/app/try-on-test/page.tsx`
@@ -6054,6 +6586,4 @@ export default function TryOnTestPage() {
   if (process.env.NODE_ENV === "production") notFound();
   return <TryOnTestGrid />;
 }
-
 ```
-

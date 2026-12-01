@@ -633,48 +633,8 @@ void main() {
   }
   if (uGloss == 1) mixedIn = 0.0; // Clear changes no colour, so there is nothing to swap
 
-  // Keep the existing mask decision. At a supported light-shade boundary, resolve
-  // a real hair/background mixture separately from segmentation confidence.
-  float edgeEvidence = max(cover, mixedIn);
-  float edgeAllowed = clamp(cover + (1.0 - cover) * mixedIn, 0.0, 1.0);
-  float edgeResolve = 0.0;
-  float edgeAlpha = 0.0;
-  vec3 edgeHair = source;
-
-  if (uLightShade == 1 && uGloss == 0 && edgeEvidence > 0.004) {
-    vec4 hairField = nearby(uHairField, uv);
-    vec4 backField = nearby(uBackField, uv);
-    if (hairField.a > 0.003 && backField.a > 0.003) {
-      vec3 hairHere = hairField.rgb / hairField.a;
-      vec3 backHere = backField.rgb / backField.a;
-      vec4 localBack = textureLod(uBackField, uv, 1.0);
-      // Prefer the closest reliable background. Avoid mixing forehead skin with
-      // the brighter wall behind the head.
-      backHere = mix(backHere, localBack.rgb / max(localBack.a, 0.003), smoothstep(0.003, 0.05, localBack.a));
-      vec3 apart = hairHere - backHere;
-      vec3 off = source - backHere;
-      float distance2 = max(dot(apart, apart), 0.0001);
-      float along = dot(off, apart) / distance2;
-      float alpha = clamp(along, 0.0, 1.0);
-      vec3 stray = off - alpha * apart;
-      float onLine = 1.0 - smoothstep(0.02, 0.1, dot(stray, stray) / distance2);
-      float distinct = smoothstep(0.05, 0.14, distance2);
-      float fieldsReady = smoothstep(0.003, 0.02, min(hairField.a, backField.a));
-      // Require background close to the current pixel. Do not treat genuine
-      // interior hair highlights as transparent strands.
-      float nearBack = smoothstep(0.005, 0.04, localBack.a);
-      float onSegment = smoothstep(-0.1, 0.0, along) * (1.0 - smoothstep(1.0, 1.1, along));
-      // Preserve original rendering on opaque hair.
-      float partial = 1.0 - smoothstep(0.9, 0.99, alpha);
-      edgeResolve = onLine * onSegment * distinct * fieldsReady * nearBack * partial
-        * smoothstep(0.004, 0.04, edgeEvidence);
-      // Stay within the accepted, stabilized mask support. Do not multiply
-      // alpha by coverage again: that would leave the old dark hair in the mix.
-      edgeAlpha = min(alpha, edgeAllowed);
-      edgeHair = hairHere;
-    }
-  }
-
+  // (Light shades decide their own edge further down, from the mask as it is here)
+  float coverSolid = cover;
   if (uNatural == 1 && uFeather > 0.0 && max(cover, mixedIn) > 0.004) {
     // Soft outer edge: colour fades out over uFeather pixels toward the edge of the hair,
     // so flyaways blend in, and pulls back further where skin is right next to it
@@ -707,14 +667,98 @@ void main() {
   float coverRaw = cover;
   if (uLiftShade == 1) cover = smoothstep(0.05, 0.55, cover);
 
-  if (uProbe == 1) {
-    // Test harness: r = how much of the pixel is coloured, g = the picture's brightness
-    float applied = mix(cover + (1.0 - cover) * mixedIn, edgeAlpha, edgeResolve);
-    outColour = vec4(clamp(applied, 0.0, 1.0) * uStrength, y, 0.0, 1.0);
+  // Light shades (No.7 and lighter). A light colour shows both edge mistakes a dark one hides:
+  // hair at the edge left part-coloured reads as a dark outline, and skin or wall at the edge
+  // coloured as if it were hair reads as a pale one. So near the edge of the hair the amount of
+  // colour comes from the pixel itself: where it sits between the colour of the background
+  // beside it (none) and of the hair beside it (all). Hair at the edge is coloured in full,
+  // skin and wall are not, and a pixel that is part of each takes its share. Away from the
+  // edge, and wherever hair and background can't be told apart by colour, nothing changes.
+  if (uNatural == 1 && uLightMode == 1 && uLightShade == 1 && uGloss == 0) {
+    float allowed = clamp(cover + (1.0 - cover) * mixedIn, 0.0, 1.0);
+    // The mask's own say, before the soft outer edge and the pull-back from skin
+    float support = clamp(coverSolid + (1.0 - coverSolid) * mixedIn, 0.0, 1.0);
+
+    // How much coloured hair lies within about 9 picture pixels
+    float ring = 0.0;
+    for (int i = 0; i < 8; i++) {
+      float angle = float(i) * 0.785398 + 0.3927;
+      ring += coverAt(uv + vec2(cos(angle), sin(angle)) * 9.0 * uTexel);
+    }
+    ring /= 8.0;
+
+    if (vUv.x < uSplit || max(max(allowed, support), ring) * uStrength < 0.004) {
+      outColour = uProbe == 1 ? vec4(0.0, y, 0.0, 1.0) : vec4(source, 1.0);
+      return;
+    }
+
+    // The pixel recoloured as hair, strand detail and all
+    vec3 fine = mix(source, textureLod(uFrame, uv, 1.0).rgb, 0.5 * uLightDenoise);
+    vec3 target = clamp(lightShade(source, fine, textureLod(uFrame, uv, 1.25).rgb, smoothstep(0.5, 0.95, cover)), 0.0, 1.0);
+
+    // The hair beside it, and what recolouring does to that
+    vec4 hairField = nearby(uHairField, uv);
+    bool hasHair = hairField.a > 0.003;
+    vec3 hairHere = source;
+    vec3 swap = vec3(0.0);
+    if (hasHair) {
+      hairHere = hairField.rgb / hairField.a;
+      swap = lightShade(hairHere, hairHere, hairHere, 1.0) - hairHere;
+    }
+
+    vec3 rest = clamp(source + mixedIn * uStrength * swap, 0.0, 1.0);
+    vec3 result = mix(rest, target, cover * uStrength);
+    float applied = allowed;
+
+    vec4 backField = nearby(uBackField, uv);
+    if (hasHair && backField.a > 0.003) {
+      // The nearest background counts most: forehead skin, not the wall behind the head
+      vec4 localBack = textureLod(uBackField, uv, 1.0);
+      vec3 backHere = backField.rgb / backField.a;
+      backHere = mix(backHere, localBack.rgb / max(localBack.a, 0.003), smoothstep(0.003, 0.05, localBack.a));
+
+      vec3 apart = hairHere - backHere;
+      vec3 off = source - backHere;
+      float distance2 = max(dot(apart, apart), 0.0001);
+      // 0: the background's colour. 1: the hair's (or beyond it: darker hair still)
+      float share = clamp(dot(off, apart) / distance2, 0.0, 1.0);
+      vec3 stray = off - share * apart;
+      float onLine = 1.0 - smoothstep(0.03, 0.15, dot(stray, stray) / distance2);
+      float distinct = smoothstep(0.02, 0.08, distance2);
+      float ready = smoothstep(0.003, 0.025, min(hairField.a, backField.a));
+
+      // Only near the edge of the hair: inside it, a highlight or a grey strand that happens
+      // to be the background's colour is still hair
+      float edge = 1.0 - smoothstep(0.7, 0.98, min(ring, coverSolid));
+
+      float trust = distinct * ready * onLine * edge;
+      // The mask stops a few pixels short of the hair along the hairline (the face mask holds
+      // it back). The pixels it leaves, part hair and part skin, are darker than the skin and
+      // far darker than the new colour, and show as a thin dark line between the two. So right
+      // beside coloured hair a pixel takes its share of the colour whether the mask reached it
+      // or not. (A small share is skin in shadow, not hair, and counts for little.)
+      // Only part-hair pixels, though: something wholly dark that the mask left out beside
+      // the hair is an eyebrow or a collar
+      float joined = smoothstep(0.1, 0.35, ring) * (1.0 - smoothstep(0.7, 0.92, share));
+      float alpha = share * smoothstep(0.1, 0.35, share) * max(smoothstep(0.1, 0.5, support), joined);
+      // All hair: recoloured with its own detail. Part hair: only the hair in it changes colour
+      vec3 change = mix(swap, target - source, smoothstep(0.7, 0.95, share));
+      vec3 matted = clamp(source + alpha * uStrength * change, 0.0, 1.0);
+      result = mix(result, matted, trust);
+      applied = mix(applied, alpha, trust);
+    }
+
+    outColour = uProbe == 1 ? vec4(applied * uStrength, y, 0.0, 1.0) : vec4(result, 1.0);
     return;
   }
 
-  if (vUv.x < uSplit || max(max(cover, mixedIn), edgeAlpha * edgeResolve) * uStrength < 0.004) {
+  if (uProbe == 1) {
+    // Test harness: r = how much of the pixel is coloured, g = the picture's brightness
+    outColour = vec4((cover + (1.0 - cover) * mixedIn) * uStrength, y, 0.0, 1.0);
+    return;
+  }
+
+  if (vUv.x < uSplit || max(cover, mixedIn) * uStrength < 0.004) {
     outColour = vec4(source, 1.0);
     return;
   }
@@ -781,14 +825,5 @@ void main() {
     colour = mix(vec3(lightness), colour, clamp((1.0 - lightness) / max(peak - lightness, 0.0001), 0.0, 1.0));
   }
 
-  vec3 result = mix(rest, clamp(colour, 0.0, 1.0), cover * uStrength);
-  if (edgeResolve > 0.0) {
-    // Dye the foreground once. Lightening the already mixed camera pixel and
-    // adding mixedIn on top counts skin/background as bright hair, making a rim.
-    // Retain the original background contribution and swap only the hair part.
-    vec3 edgeTarget = lightShade(edgeHair, edgeHair, edgeHair, 1.0);
-    vec3 edgeResult = clamp(source + edgeAlpha * uStrength * (edgeTarget - edgeHair), 0.0, 1.0);
-    result = mix(result, edgeResult, edgeResolve);
-  }
-  outColour = vec4(result, 1.0);
+  outColour = vec4(mix(rest, clamp(colour, 0.0, 1.0), cover * uStrength), 1.0);
 }`;
