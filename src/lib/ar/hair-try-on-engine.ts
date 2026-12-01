@@ -35,7 +35,7 @@ import {
   WORN_TONES_SCENE_WHITE,
   levelFromHairTone,
 } from "./shade-profiles";
-import { LUT_SIZE, buildToneLut } from "./tone-curve";
+import { LUT_SIZE, buildToneLut, lightDenoise } from "./tone-curve";
 import { oklabLightness } from "./oklab";
 import { DEFAULT_TUNING, type TryOnTuning } from "./tuning";
 
@@ -105,6 +105,21 @@ const BACKDROP: Rgb = [13 / 255, 21 / 255, 28 / 255]; // obsidian
 
 /** Hair brightness assumed until the wearer's hair has been measured (mid brown) */
 const DEFAULT_HAIR = [0.04, 0.08, 0.12, 0.17, 0.24, 0.33, 0.5];
+/** The same, as OKLab lightness (light shades work in OKLab) */
+const DEFAULT_HAIR_L = DEFAULT_HAIR.map((v) => {
+  const byte = Math.round(v * 255);
+  return oklabLightness(byte, byte, byte);
+});
+
+/*
+ * Light shades only (No.7 and lighter), where any hair the mask misses shows as a dark strand:
+ *  - face skin caps the hair mask only where the model is surer of skin by this margin (0–255),
+ *    so thin fringe strands on the forehead keep their colour;
+ *  - a small patch of hair inside the head's box and within NEAR_MAIN_HAIR mask pixels of the
+ *    main head of hair is kept (a fringe the model saw as a separate piece).
+ */
+const SKIN_MARGIN = 38;
+const NEAR_MAIN_HAIR = 4;
 
 export type TryOnErrorCode =
   | "unsupported"
@@ -137,6 +152,25 @@ export interface TryOnFrameInfo {
   hairLevel: number | null;
 }
 
+/**
+ * Test harness only (/try-on-test): one drawn camera frame. `pixels` (RGBA, `width` x `height`,
+ * rows bottom-up as WebGL reads them) holds in R how much of each pixel is coloured and in G the
+ * picture's brightness; `raw` is the model's own hair score for this very frame (MASK x MASK, in
+ * the crop `roi`, in picture pixels of a `frameWidth` x `frameHeight` picture).
+ */
+export interface TryOnProbeFrame {
+  pixels: Uint8Array;
+  width: number;
+  height: number;
+  raw: Float32Array;
+  roi: { x: number; y: number; size: number };
+  frameWidth: number;
+  frameHeight: number;
+}
+
+/** Longest side of the test harness's read-back (see TryOnProbeFrame) */
+const PROBE_MAX = 480;
+
 export interface HairTryOnEngineOptions {
   /** Element the preview canvas is added to (and fills) */
   container: HTMLElement;
@@ -164,6 +198,9 @@ interface Roi {
 }
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+
+/** sRGB byte → linear, with the same 2.2 power liftToShade uses (hair-shaders.ts) */
+const HAIR_LINEAR = Float32Array.from({ length: 256 }, (_, v) => Math.pow(v / 255, 2.2));
 
 function compile(gl: WebGL2RenderingContext, type: number, source: string): WebGLShader {
   const shader = gl.createShader(type)!;
@@ -201,7 +238,7 @@ function link(gl: WebGL2RenderingContext, fragment: string, uniforms: string[]):
 }
 
 /** Uniforms of the coverage decision that the steady and composite passes share */
-const COVER_UNIFORMS = ["uHairRange", "uHairField", "uBackField", "uSkin", "uThreshold"];
+const COVER_UNIFORMS = ["uHairRange", "uHairField", "uBackField", "uSkin", "uSkinVeto", "uThreshold"];
 
 /** Reads the brightness below which each share `qs` of the histogram's weight falls. */
 function quantiles(hist: ArrayLike<number>, total: number, qs: readonly number[], out: Float32Array | number[]) {
@@ -233,6 +270,35 @@ function minFilter(values: Uint8Array, scratch: Uint8Array, radius: number) {
           best = pick(best, from[pass === 0 ? a * MASK + k : k * MASK + a]);
         }
         to[pass === 0 ? a * MASK + b : b * MASK + a] = best;
+      }
+    }
+  }
+}
+
+/**
+ * Grows the non-zero area of a square mask by `radius` pixels (a square neighbourhood), in place.
+ * Kept separate from minFilter, with its comparison written out, so neither slows the other.
+ */
+function growMask(values: Uint8Array, scratch: Uint8Array, radius: number) {
+  for (let pass = 0; pass < 2; pass++) {
+    const from = pass === 0 ? values : scratch;
+    const to = pass === 0 ? scratch : values;
+    // Rows, then columns: each output is set if anything within `radius` along the line is
+    const step = pass === 0 ? 1 : MASK;
+    const line = pass === 0 ? MASK : 1;
+    for (let a = 0; a < MASK; a++) {
+      const start = a * line;
+      let lastSet = -radius - 1;
+      // Forward: distance from the last set pixel behind
+      for (let b = 0; b < MASK; b++) {
+        if (from[start + b * step]) lastSet = b;
+        to[start + b * step] = b - lastSet <= radius ? 255 : 0;
+      }
+      // Backward: and from the next set pixel ahead
+      let nextSet = MASK + radius;
+      for (let b = MASK - 1; b >= 0; b--) {
+        if (from[start + b * step]) nextSet = b;
+        if (nextSet - b <= radius) to[start + b * step] = 255;
       }
     }
   }
@@ -406,6 +472,10 @@ export class HairTryOnEngine {
   // What was measured about the wearer's hair
   private hairTones = Float32Array.from(DEFAULT_HAIR);
   private measured = new Float32Array(STOP_QUANTILES.length);
+  /** OKLab lightness of the hair at each of STOP_QUANTILES (light shades map these onto the worn tones) */
+  private hairL = Float32Array.from(DEFAULT_HAIR_L);
+  private measuredL = new Float32Array(STOP_QUANTILES.length);
+  private hairLHist = new Float32Array(256);
   private hasHairTones = false;
   /** Darkest and brightest hair tones as photographed (before grey zones are toned down) */
   private hairRange = [DEFAULT_HAIR[0], DEFAULT_HAIR[DEFAULT_HAIR.length - 1]];
@@ -451,6 +521,15 @@ export class HairTryOnEngine {
   private tuning: TryOnTuning = { ...DEFAULT_TUNING };
   /** Mean OKLab lightness of the wearer's hair, weighted by the mask and smoothed over frames */
   private hairMeanL = 0.25;
+  /**
+   * For No.7–9 (liftToShade): mean linear luminance of the original picture inside the existing
+   * mask (read only), from a 32x32 downscale, every 6th camera frame, smoothed. Starts at 0.03.
+   */
+  private hairMeanLin = 0.03;
+  /** Mean of pow(rel, 0.8) over the hair, as liftToShade computes rel; 1 until measured */
+  private relGain = 1;
+  private hairMeanLinCalls = 0;
+  private hairMeanLinLogged = 0;
   private hasHairMean = false;
   private blobLabels = new Int32Array(MASK_PIXELS);
   private blobStack = new Int32Array(MASK_PIXELS);
@@ -459,6 +538,12 @@ export class HairTryOnEngine {
   private faceScratch = new Uint8Array(MASK_PIXELS);
   private faceRoi: Roi = this.roi;
   private hasFace = false;
+  /** The drawn mask before stray patches and face skin are taken out (redone when the shade changes) */
+  private rawBytes = new Uint8Array(MASK_PIXELS);
+  /** Box around hair and face in the mask, from the last model run */
+  private headBox = { x0: 0, y0: 0, x1: -1, y1: -1 };
+  private nearMask = new Uint8Array(MASK_PIXELS);
+  private nearScratch = new Uint8Array(MASK_PIXELS);
   private split = -1;
   private frame = 0;
   // Self-pacing (see MIN_FRAME_MS)
@@ -485,6 +570,17 @@ export class HairTryOnEngine {
   private frameStale = true;
   private matteStale = true;
   private drawQueued = false;
+
+  /** Test harness only: called with every drawn camera frame (see TryOnProbeFrame) */
+  probe: ((frame: TryOnProbeFrame) => void) | null = null;
+  private probeRaw = new Float32Array(MASK_PIXELS);
+  private probeRoi: Roi = this.roi;
+  private probeReady = false;
+  private probeTex: WebGLTexture | null = null;
+  private probeFbo: WebGLFramebuffer | null = null;
+  private probeBytes = new Uint8Array(0);
+  private probeWidth = 0;
+  private probeHeight = 0;
 
   private info: TryOnFrameInfo = { hairVisible: true, lowLight: false, hairLevel: null };
   private infoVotes = { noHair: 0, lowLight: 0 };
@@ -656,6 +752,16 @@ export class HairTryOnEngine {
       "uChromaFloor",
       "uLighten",
       "uMix",
+      "uLiftShade",
+      "uShadeRgb",
+      "uHairMeanLin",
+      "uRelGain",
+      "uLightShade",
+      "uLightDetail",
+      "uEdgeCapL",
+      "uLightDenoise",
+      "uProbe",
+      "uPullBack",
       "uFeather",
       "uTexel",
       ...COVER_UNIFORMS,
@@ -782,14 +888,23 @@ export class HairTryOnEngine {
   /** Sets the shade to wear; null shows the untouched picture. */
   setShade(profile: HairShadeProfile | null) {
     if (profile === this.profile) return;
-    // Clear (gloss) and colour tables mean different things, so don't blend between them
-    if (!profile || !this.profile || profile.kind !== this.profile.kind) {
+    const wasLight = this.lightMode;
+    const isLight = profile?.kind === "colour" && profile.light === true;
+    // Clear (gloss), colour and light-shade tables mean different things, so don't blend between them
+    if (!profile || !this.profile || profile.kind !== this.profile.kind || isLight !== wasLight) {
       this.lutSnap = true;
       this.strength = Math.min(this.strength, 0.35);
     }
     this.profile = profile;
     this.lutStale = true;
+    // Light shades keep fringe strands that the others leave out
+    if (isLight !== wasLight && this.hasMatte) this.finishMask();
     this.requestDraw();
+  }
+
+  /** True while a light shade (No.7 and lighter) is worn: see `light` in shade-profiles.ts */
+  private get lightMode(): boolean {
+    return this.profile?.kind === "colour" && this.profile.light === true;
   }
 
   /** Changes how dye shades are laid over the hair (see tuning.ts); unset values keep theirs. */
@@ -881,6 +996,34 @@ export class HairTryOnEngine {
     return true;
   }
 
+  /**
+   * Test harness only (/try-on-test): plays a recorded video as if it were the camera, at its
+   * own speed (or `rate` times it), once. Resolves like startCamera; the video element fires
+   * "ended" when it is done. A slower rate lets a slow test machine handle every frame, so the
+   * mask sees the motion between frames a 30 fps camera would.
+   */
+  async playVideo(url: string, rate = 1): Promise<boolean> {
+    this.stopSource();
+    const request = ++this.request;
+    const video = this.video;
+    video.srcObject = null;
+    video.muted = true;
+    video.playsInline = true;
+    video.loop = false;
+    video.src = url;
+    if (video.readyState < 2) {
+      await new Promise<void>((resolve) => video.addEventListener("loadeddata", () => resolve(), { once: true }));
+    }
+    await this.load();
+    if (this.destroyed || request !== this.request) return false;
+    this.setSource({ kind: "camera", element: video, width: video.videoWidth, height: video.videoHeight, mirror: true });
+    this.usesVideoFrames = typeof video.requestVideoFrameCallback === "function";
+    video.playbackRate = rate;
+    await video.play();
+    this.scheduleFrame();
+    return true;
+  }
+
   /** Tries the shade on a still photo instead of the camera. Resolves like startCamera. */
   async showPhoto(file: Blob): Promise<boolean> {
     const request = ++this.request;
@@ -920,6 +1063,13 @@ export class HairTryOnEngine {
       this.stream = null;
       this.video.srcObject = null;
     }
+    // A recorded video played by the test harness (playVideo)
+    if (this.video.getAttribute("src")) {
+      this.video.pause();
+      this.video.removeAttribute("src");
+      this.video.load();
+    }
+    this.probeReady = false;
     this.source = null;
   }
 
@@ -1208,6 +1358,12 @@ export class HairTryOnEngine {
     if (!masks || !hairMask || hairMask.width !== MASK || hairMask.height !== MASK) return;
 
     const hair = hairMask.getAsFloat32Array();
+    if (this.probe && source.kind === "camera") {
+      // The model's own answer for the picture about to be drawn, kept for the test harness
+      this.probeRaw.set(hair);
+      this.probeRoi = this.roi;
+      this.probeReady = true;
+    }
     // Each mask read back stalls the GPU for a few milliseconds, so the face and body masks
     // are fetched only on the frames that measure (every other camera frame)
     const face = measure ? masks[this.faceIndex]?.getAsFloat32Array() : undefined;
@@ -1276,8 +1432,11 @@ export class HairTryOnEngine {
       this.hasPending = true;
     }
 
+    this.rawBytes.set(bytes);
+    this.headBox = { x0, y0, x1, y1 };
     this.dropStrayBlobs(bytes);
-    this.protectSkin(bytes, face);
+    this.updateFace(face);
+    this.applySkin(bytes);
 
     const pixelsPerMaskPixel = (this.roi.size / MASK) ** 2;
     const hairShare = (hairPixels * pixelsPerMaskPixel) / (source.width * source.height);
@@ -1324,18 +1483,53 @@ export class HairTryOnEngine {
       sizes.push(size);
     }
     if (sizes.length <= 2) return;
-    const smallest = Math.max(...sizes) * 0.15;
+    const largest = Math.max(...sizes);
+    const smallest = largest * 0.15;
+    // (Only worked out when some patch would be dropped)
+    const keep =
+      this.lightMode && sizes.some((size, label) => label > 0 && size < smallest)
+        ? this.nearMainHair(labels, sizes.length, sizes.indexOf(largest))
+        : null;
     for (let i = 0; i < MASK_PIXELS; i++) {
-      if (labels[i] && sizes[labels[i]] < smallest) bytes[i] = 0;
+      if (labels[i] && sizes[labels[i]] < smallest && !keep?.[labels[i]]) bytes[i] = 0;
     }
+  }
+
+  /**
+   * Light shades: which patches (by label) lie inside the head's box and within NEAR_MAIN_HAIR
+   * mask pixels of the main head of hair, such as a fringe the model saw as a separate piece.
+   */
+  private nearMainHair(labels: Int32Array, count: number, main: number): Uint8Array {
+    const near = this.nearMask;
+    for (let i = 0; i < MASK_PIXELS; i++) near[i] = labels[i] === main ? 255 : 0;
+    growMask(near, this.nearScratch, NEAR_MAIN_HAIR);
+    const keep = new Uint8Array(count);
+    const { x0, y0, x1, y1 } = this.headBox;
+    for (let y = Math.max(0, y0); y <= Math.min(MASK - 1, y1); y++) {
+      for (let x = Math.max(0, x0); x <= Math.min(MASK - 1, x1); x++) {
+        const i = y * MASK + x;
+        if (labels[i] && near[i]) keep[labels[i]] = 1;
+      }
+    }
+    return keep;
+  }
+
+  /** Redoes the drawn mask from the model's answer after the rules for it changed (a new shade). */
+  private finishMask() {
+    const bytes = this.maskBytes;
+    bytes.set(this.rawBytes);
+    this.dropStrayBlobs(bytes);
+    this.applySkin(bytes);
+    this.matteStale = true;
   }
 
   /**
    * Keeps the drawn mask off face skin: wherever the model is surer of face skin (its face
    * mask shrunk by about 3 px) than of hair, the hair mask is held to 1 − that certainty.
    * Hair lying on the forehead, which the model marks as hair, keeps its colour.
+   * This part keeps the shrunk face mask; applySkin uses it.
    */
-  private protectSkin(bytes: Uint8Array, face: Float32Array | undefined) {
+  private updateFace(face: Float32Array | undefined) {
     // The face mask arrives every other frame; it is kept, in the crop it was made for
     if (face) {
       const keep = this.faceMask;
@@ -1345,10 +1539,16 @@ export class HairTryOnEngine {
       this.faceRoi = this.roi;
       this.hasFace = true;
     }
+  }
+
+  /** See updateFace: holds the hair mask to 1 − face-skin certainty where skin is surer. */
+  private applySkin(bytes: Uint8Array) {
     if (!this.hasFace || !sameRoi(this.faceRoi, this.maskRoi)) return;
     const skin = this.faceMask;
+    // Light shades: only where skin is surer by a clear margin, so fringe strands survive
+    const margin = this.lightMode ? SKIN_MARGIN : 0;
     for (let i = 0; i < MASK_PIXELS; i++) {
-      if (skin[i] > bytes[i]) bytes[i] = Math.min(bytes[i], 255 - skin[i]);
+      if (skin[i] > bytes[i] + margin) bytes[i] = Math.min(bytes[i], 255 - skin[i]);
     }
   }
 
@@ -1359,6 +1559,7 @@ export class HairTryOnEngine {
 
     const pixels = this.roiCtx.getImageData(0, 0, MASK, MASK).data;
     const matte = this.matte;
+    this.updateHairMeanLin(pixels, instant);
     const hairHist = this.hairHist.fill(0);
     const zoneLuma = this.zoneLuma.fill(0);
     const zoneChroma = this.zoneChroma.fill(0);
@@ -1433,6 +1634,7 @@ export class HairTryOnEngine {
       // The hair's brightness once grey zones are toned down: this is what the shade is laid over
       const zoneGain = this.zoneGain;
       hairHist.fill(0);
+      const hairLHist = this.hairLHist.fill(0);
       // Also the hair's mean OKLab lightness, weighted by the mask: the dye blend moves it
       // toward the swatch's and keeps every pixel's distance from it
       let sumL = 0;
@@ -1445,9 +1647,11 @@ export class HairTryOnEngine {
           const r = pixels[i * 4];
           const g = pixels[i * 4 + 1];
           const b = pixels[i * 4 + 2];
-          sumL += m * oklabLightness(r, g, b);
+          const lightness = oklabLightness(r, g, b);
+          sumL += m * lightness;
           sumWeight += m;
           if (m <= 0.7) continue;
+          hairLHist[Math.min(255, (lightness * 255 + 0.5) | 0)] += m;
           const level = (r * 77 + g * 150 + b * 29) >> 8;
           hairHist[(level * zoneGain[(y >> ZONE_SHIFT) * ZONES + (x >> ZONE_SHIFT)] + 0.5) | 0] += m;
         }
@@ -1459,8 +1663,10 @@ export class HairTryOnEngine {
         this.hasHairMean = true;
       }
       quantiles(hairHist, hairWeight, STOP_QUANTILES, this.measured);
+      quantiles(hairLHist, hairWeight, STOP_QUANTILES, this.measuredL);
       for (let i = 0; i < this.hairTones.length; i++) {
         this.hairTones[i] += (this.measured[i] - this.hairTones[i]) * settle;
+        this.hairL[i] += (this.measuredL[i] - this.hairL[i]) * settle;
       }
       this.hasHairTones = true;
       this.lutStale = true;
@@ -1768,7 +1974,13 @@ export class HairTryOnEngine {
     if (this.lutStale && this.profile) {
       const { denoise } = buildToneLut(
         this.profile,
-        { hair: this.hairTones, exposure: this.exposure, tint: this.tint },
+        {
+          hair: this.hairTones,
+          exposure: this.exposure,
+          tint: this.tint,
+          hairL: this.hairL,
+          lightLift: this.tuning.lightLift,
+        },
         this.lutTarget
       );
       this.denoise = denoise;
@@ -1817,6 +2029,10 @@ export class HairTryOnEngine {
     // would be mistaken for it (fair or red hair can be skin-coloured; then the model decides alone)
     const trust = this.hasSkin ? 1 - clamp((this.skinLookalike - 0.01) / 0.03, 0, 1) : 0;
     gl.uniform4f(uniforms.uSkin, this.skin[0], this.skin[1], this.skin[2], trust);
+    // Brightness (relative to skin) from which a skin-coloured pixel counts as skin. Light shades
+    // start higher: a dark strand lying on skin is dimmer than skin and must keep its colour
+    if (this.lightMode) gl.uniform2f(uniforms.uSkinVeto, 0.8, 0.92);
+    else gl.uniform2f(uniforms.uSkinVeto, 0.62, 0.8);
   }
 
   /** Fallback pipeline: sharpen the model's mask onto the real hairline. */
@@ -2107,7 +2323,109 @@ export class HairTryOnEngine {
     );
     gl.uniform3f(uniforms.uBackdrop, BACKDROP[0], BACKDROP[1], BACKDROP[2]);
     this.setNaturalUniforms(gl, uniforms, source);
+    gl.uniform1i(uniforms.uProbe, 0);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+    if (this.probe && this.probeReady && source.kind === "camera") this.drawProbe(gl, uniforms, source);
+  }
+
+  /** Test harness only: draws coverage and brightness of the whole picture and hands them over. */
+  private drawProbe(gl: WebGL2RenderingContext, uniforms: Program["uniforms"], source: Source) {
+    const [width, height] = this.fit(source, PROBE_MAX);
+    if (!this.probeTex || width !== this.probeWidth || height !== this.probeHeight) {
+      // Unit 13 is otherwise unused, so making the texture disturbs nothing bound for drawing
+      gl.activeTexture(gl.TEXTURE13);
+      this.probeTex ??= this.makeTexture(gl, gl.NEAREST);
+      gl.bindTexture(gl.TEXTURE_2D, this.probeTex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      gl.bindTexture(gl.TEXTURE_2D, null);
+      this.probeFbo ??= this.makeFramebuffer(gl);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.probeFbo);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.probeTex, 0);
+      this.probeWidth = width;
+      this.probeHeight = height;
+      this.probeBytes = new Uint8Array(width * height * 4);
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.probeFbo);
+    gl.viewport(0, 0, width, height);
+    gl.uniform1i(uniforms.uProbe, 1);
+    gl.uniform2f(uniforms.uScale, 1, 1);
+    gl.uniform1f(uniforms.uMirror, 0);
+    gl.uniform1f(uniforms.uSplit, -1);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, this.probeBytes);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.uniform1i(uniforms.uProbe, 0);
+    this.probe?.({
+      pixels: this.probeBytes,
+      width,
+      height,
+      raw: this.probeRaw,
+      roi: this.probeRoi,
+      frameWidth: source.width,
+      frameHeight: source.height,
+    });
+  }
+
+  /**
+   * hairMeanLin for liftToShade. The picture and the mask (this.matte, only read) are averaged
+   * into a 32x32 grid; cells where the mask averages over 0.63 count. measure() runs on every
+   * other camera frame, so taking every 3rd call means every 6th frame. A photo (instant) has
+   * no frames to smooth over, so its value is taken as measured.
+   */
+  private updateHairMeanLin(pixels: Uint8ClampedArray, instant: boolean) {
+    if (!instant && this.hairMeanLinCalls++ % 3 !== 0) return;
+    const CELLS = 32;
+    const STEP = MASK / CELLS;
+    const lin = HAIR_LINEAR;
+    let sum = 0;
+    let count = 0;
+    for (let cy = 0; cy < CELLS; cy++) {
+      for (let cx = 0; cx < CELLS; cx++) {
+        let mask = 0;
+        let r = 0;
+        let g = 0;
+        let b = 0;
+        for (let y = cy * STEP; y < (cy + 1) * STEP; y++) {
+          for (let x = cx * STEP; x < (cx + 1) * STEP; x++) {
+            const i = y * MASK + x;
+            mask += this.matte[i];
+            r += pixels[i * 4];
+            g += pixels[i * 4 + 1];
+            b += pixels[i * 4 + 2];
+          }
+        }
+        const n = STEP * STEP;
+        if (mask / n <= 0.63) continue;
+        // The cell's average colour, then linear luminance as liftToShade computes it
+        sum += 0.2126 * lin[Math.round(r / n)] + 0.7152 * lin[Math.round(g / n)] + 0.0722 * lin[Math.round(b / n)];
+        count++;
+      }
+    }
+    if (count > 0) {
+      const now = sum / count;
+      this.hairMeanLin = instant ? now : this.hairMeanLin * 0.8 + now * 0.2;
+      // The average of pow(rel, 0.8) over the hair's pixels, which liftToShade divides by so
+      // the hair's average lands on the swatch
+      const mean = Math.max(this.hairMeanLin, 0.01);
+      let relSum = 0;
+      let relCount = 0;
+      for (let i = 0; i < MASK_PIXELS; i += 2) {
+        if (this.matte[i] <= 0.63) continue;
+        const L = 0.2126 * lin[pixels[i * 4]] + 0.7152 * lin[pixels[i * 4 + 1]] + 0.0722 * lin[pixels[i * 4 + 2]];
+        relSum += Math.pow(Math.min(Math.max(L / mean, 0.03), 3.5), 0.8);
+        relCount++;
+      }
+      if (relCount > 0) {
+        const gain = relSum / relCount;
+        this.relGain = instant ? gain : this.relGain * 0.8 + gain * 0.2;
+      }
+    }
+    const t = performance.now();
+    if (t - this.hairMeanLinLogged >= 1000) {
+      this.hairMeanLinLogged = t;
+      console.info(`[try-on] hairMeanL ${this.hairMeanLin.toFixed(4)} relGain ${this.relGain.toFixed(3)} (${count} hair cells of 32x32)`);
+    }
   }
 
   /** The inputs of the dye blend (see `natural` in hair-shaders.ts); Clear doesn't use it. */
@@ -2123,7 +2441,20 @@ export class HairTryOnEngine {
     gl.uniform1f(uniforms.uLift, tuning.lift);
     gl.uniform1f(uniforms.uChromaFloor, tuning.chromaFloor);
     gl.uniform1f(uniforms.uLighten, profile?.kind === "colour" ? (profile.lighten ?? 0) : 0);
-    gl.uniform1f(uniforms.uMix, tuning.strength);
+    // Light shades (No.7+): lightShade, with their own strength, detail and edge pull-back
+    const light = this.lightMode;
+    gl.uniform1i(uniforms.uLightShade, light ? 1 : 0);
+    gl.uniform1f(uniforms.uMix, light ? tuning.lightStrength : tuning.strength);
+    gl.uniform1f(uniforms.uLightDetail, tuning.lightDetail);
+    gl.uniform1f(uniforms.uEdgeCapL, this.hairL[4]);
+    gl.uniform1f(uniforms.uLightDenoise, lightDenoise(this.hairL[3]));
+    // ?oldLift comparison: No.7–9 by liftToShade instead
+    const lift = profile?.kind === "colour" && profile.lift === true && profile.liftRgb ? profile.liftRgb : undefined;
+    gl.uniform1f(uniforms.uPullBack, light ? tuning.lightPullBack : lift ? 0.25 : 0.75);
+    gl.uniform1i(uniforms.uLiftShade, lift ? 1 : 0);
+    if (lift) gl.uniform3f(uniforms.uShadeRgb, lift[0], lift[1], lift[2]);
+    gl.uniform1f(uniforms.uHairMeanLin, this.hairMeanLin);
+    gl.uniform1f(uniforms.uRelGain, this.relGain);
     gl.uniform1f(uniforms.uFeather, tuning.feather);
     gl.uniform2f(uniforms.uTexel, 1 / source.width, 1 / source.height);
   }

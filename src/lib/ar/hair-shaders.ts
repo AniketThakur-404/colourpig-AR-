@@ -185,6 +185,7 @@ uniform vec2 uHairRange; // the wearer's darkest and brightest hair tones, as ph
 uniform sampler2D uHairField;
 uniform sampler2D uBackField;
 uniform vec4 uSkin; // rgb: the wearer's skin tone. a: how far it can be trusted to tell skin from their hair
+uniform vec2 uSkinVeto; // brightness relative to skin from which a skin-coloured pixel starts and ends counting as skin
 uniform float uThreshold; // mask confidence counted as half hair (0.4 before tuning existed)
 
 const vec3 LUMA = vec3(0.299, 0.587, 0.114);
@@ -259,7 +260,7 @@ vec2 hairCover(float matte, float nearHair, vec3 source, vec2 uv) {
     vec3 tint = source / max(y, 0.02) - uSkin.rgb / skinY;
     float brightness = y / skinY;
     float skinLike = (1.0 - smoothstep(0.012, 0.05, dot(tint, tint)))
-      * smoothstep(0.62, 0.8, brightness) * (1.0 - smoothstep(1.7, 2.1, brightness));
+      * smoothstep(uSkinVeto.x, uSkinVeto.y, brightness) * (1.0 - smoothstep(1.7, 2.1, brightness));
     vec3 fromHair = source - hairHere;
     cover *= 1.0 - uSkin.a * skinLike * smoothstep(0.015, 0.05, dot(fromHair, fromHair));
   }
@@ -341,6 +342,18 @@ uniform float uLift;       // how far the hair's mean lightness moves toward the
 uniform float uChromaFloor;// least share of the swatch's chroma, for the darkest strands
 uniform float uLighten;    // light shades (No.7+): 1 = lighten in proportion (see natural())
 uniform float uMix;        // how much of the recoloured hair replaces the original
+// No.7, No.8, No.9 (uLiftShade = 1): drawn by liftToShade below instead of natural()
+uniform int uLiftShade;
+uniform vec3 uShadeRgb;    // the swatch colour, sRGB 0–1
+uniform float uHairMeanLin;// mean linear luminance of the wearer's hair (measured in the engine)
+uniform float uRelGain;    // mean of pow(rel, 0.8) over the wearer's hair (measured in the engine)
+// Light shades, No.7 and lighter (uLightShade = 1): drawn by lightShade below
+uniform int uLightShade;
+uniform float uLightDetail;// strand detail given back on top of the lightened hair (1 = as it was)
+uniform float uEdgeCapL;   // OKLab lightness of the wearer's well-lit hair (70th percentile)
+uniform float uLightDenoise;// 0–0.7: how much camera grain to smooth out of the strand detail (dark hair)
+uniform float uPullBack;   // how far the soft edge pulls back where skin is next to it
+uniform int uProbe;        // test harness only (/try-on-test): output coverage and brightness, not colour
 uniform float uFeather;    // soft outer edge, in frame pixels
 uniform vec2 uTexel;       // one frame pixel, in uv
 ${HAIR_COVER}
@@ -421,6 +434,57 @@ vec3 natural(vec3 source) {
   return mix(source, recoloured, uMix);
 }
 
+/*
+ * Light shades (No.7 and lighter), far lighter than most hair they go on. Real lightened hair
+ * keeps its light and shade and its strands, and its colour changes from shadow to highlight;
+ * one colour scaled by brightness looks painted. So:
+ *  - The hair's lightness is split into a base (the picture slightly blurred: the light and
+ *    shade of the head) and detail (each strand's difference from it).
+ *  - The base goes through the light table (uLut, see buildLightLut in tone-curve.ts), which
+ *    moves the wearer's shadows, mids and highlights onto the shade's worn tones, and gives
+ *    the shade's colour at the lightness each lands on.
+ *  - The detail goes back on top, a little stronger (uLightDetail), so strands stay crisp.
+ *    On dark hair much of the detail is camera grain, which lightening would make plain, so
+ *    it is read from a slightly smoothed picture (uLightDenoise, set from how dark the hair is).
+ *  - Darker strands than their base get proportionally less colour, never more than the worn
+ *    tones have.
+ *  - The result replaces uMix of the original.
+ * "sure" is how surely the pixel is all hair: edge pixels, part background, are held to the
+ * brightness of well-lit hair, so a bright wall behind them doesn't read as shine.
+ */
+vec3 lightShade(vec3 source, vec3 fine, vec3 blurred, float sure) {
+  float L0 = toOklab(fine).x;
+  float base = toOklab(blurred).x;
+  L0 = mix(min(L0, uEdgeCapL), L0, sure);
+  base = mix(min(base, uEdgeCapL), base, sure);
+  vec4 shade = texture(uLut, vec2(base * (255.0 / 256.0) + 0.5 / 256.0, 0.5));
+  // (Grainy dark hair gives back less of its detail: much of it is noise)
+  float L1 = clamp(shade.r + (L0 - base) * uLightDetail * (1.0 - 0.4 * uLightDenoise), 0.0, 0.98);
+  vec2 ab = (shade.gb - 0.5) / 5.0 * clamp(L1 / max(shade.r, 1e-3), 0.0, 1.0); // 5: LIGHT_AB_SCALE
+  return mix(source, fromOklab(vec3(L1, ab)), uMix);
+}
+
+vec3  toLin(vec3 c)  { return pow(c, vec3(2.2)); }
+vec3  toSrgb(vec3 c) { return pow(c, vec3(1.0/2.2)); }
+float luma(vec3 c)   { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
+
+vec3 liftToShade(vec3 srcSrgb, vec3 shadeSrgb, float hairMeanL) {
+  vec3 src = toLin(srcSrgb);
+  vec3 tgt = toLin(shadeSrgb);
+  float L  = luma(src);
+  float tL = luma(tgt);
+  // (Floor 0.03, not 0.15: on dark hair most strands are below 15% of the mean, and a higher
+  // floor gives them all one flat colour. Power 0.8, not 0.55: 0.55 squeezed the hair's light and
+  // shade to about half, which read as a flat painted cap. Divided by uRelGain so the hair's average lands on the
+  // swatch's luminance instead of below it)
+  float rel  = clamp(L / max(hairMeanL, 0.01), 0.03, 3.5);
+  float newL = min(tL * pow(rel, 0.8) / max(uRelGain, 0.2), 0.95);
+  vec3 col = tgt * (newL / max(tL, 1e-4));
+  float shine = smoothstep(1.6, 3.0, rel);
+  col = mix(col, mix(tgt, vec3(tL), 0.35) * 1.25, shine * 0.35);
+  return toSrgb(clamp(col, 0.0, 1.0));
+}
+
 void main() {
   vec2 canvasUv = vUv;
   if (uMirror > 0.5) canvasUv.x = 1.0 - canvasUv.x;
@@ -466,9 +530,24 @@ void main() {
       around += coverAt(at);
       if (uSkin.a > 0.0) skin = max(skin, skinLikeAt(at));
     }
-    float fade = smoothstep(0.1, 0.8, around / 8.0) * (1.0 - 0.75 * uSkin.a * skin);
+    // (uPullBack: 0.75 for most shades. Light shades pull back less: a light shade leaves any
+    // hair tip it misses at the fringe and temples visibly dark. The skin test in HAIR_COVER
+    // still keeps it off skin)
+    float fade = smoothstep(0.1, 0.8, around / 8.0) * (1.0 - uPullBack * uSkin.a * skin);
     cover *= fade;
     mixedIn *= fade;
+  }
+
+  // No.7–9: a pixel the mask counts as partly hair takes the shade more fully, as most of it is
+  // hair. Blending a light shade half-and-half with the dark hair beneath leaves a dark rim round
+  // the hair and dark tips; a dark shade hides that, so No.1–6 keep the plain soft edge
+  float coverRaw = cover;
+  if (uLiftShade == 1) cover = smoothstep(0.05, 0.55, cover);
+
+  if (uProbe == 1) {
+    // Test harness: r = how much of the pixel is coloured, g = the picture's brightness
+    outColour = vec4(clamp(cover + (1.0 - cover) * mixedIn, 0.0, 1.0) * uStrength, y, 0.0, 1.0);
+    return;
   }
 
   if (vUv.x < uSplit || max(cover, mixedIn) * uStrength < 0.004) {
@@ -489,7 +568,10 @@ void main() {
       vec3 hairOld = hairField.rgb / hairField.a;
       float yHair = min(dot(hairOld, LUMA) * zone, uEdgeCap);
       vec4 toneHair = texture(uLut, vec2(yHair * (255.0 / 256.0) + 0.5 / 256.0, 0.5));
-      vec3 hairNew = uNatural == 1 ? natural(hairOld) : toneHair.rgb;
+      vec3 hairNew = toneHair.rgb;
+      if (uLightShade == 1) hairNew = lightShade(hairOld, hairOld, hairOld, 1.0);
+      else if (uLiftShade == 1) hairNew = liftToShade(hairOld, uShadeRgb, uHairMeanLin);
+      else if (uNatural == 1) hairNew = natural(hairOld);
       rest = clamp(source + mixedIn * uStrength * (hairNew - hairOld), 0.0, 1.0);
     }
   }
@@ -504,8 +586,23 @@ void main() {
   vec4 tone = texture(uLut, vec2(yTone * (255.0 / 256.0) + 0.5 / 256.0, 0.5));
 
   vec3 colour;
-  if (uNatural == 1) {
-    colour = natural(source);
+  if (uLightShade == 1) {
+    // Base: the picture slightly blurred (about 2 picture pixels), its light and shade without
+    // strands. Grainy dark hair (uLightDenoise) reads its detail a little smoother
+    vec3 fine = mix(source, textureLod(uFrame, uv, 1.0).rgb, uLightDenoise);
+    colour = lightShade(source, fine, textureLod(uFrame, uv, 1.25).rgb, smoothstep(0.5, 0.95, cover));
+  } else if (uNatural == 1) {
+    if (uLiftShade == 1) {
+      // A pixel at the hair's edge is partly wall or skin, which is brighter than the hair, and
+      // liftToShade would read that as brightly lit hair: a pale outline. Edge pixels take their
+      // brightness from the hair around them instead; surely-hair pixels use their own
+      vec4 hairField = nearby(uHairField, uv);
+      vec3 around = hairField.a > 0.003 ? hairField.rgb / hairField.a : source;
+      vec3 lit = mix(around, source, smoothstep(0.6, 0.95, coverRaw));
+      colour = liftToShade(lit, uShadeRgb, uHairMeanLin);
+    } else {
+      colour = natural(source);
+    }
   } else if (uGloss == 1) {
     float lift = (tone.a - 0.5) * 0.5;
     colour = source * (1.0 + lift / max(y, 0.04));

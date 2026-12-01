@@ -6,14 +6,19 @@
 
 import type { Rgb } from "./shade-profiles";
 
-const toLinear = (c: number) => (c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4));
+export const toLinear = (c: number) => (c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4));
 
 export type OkLab = [L: number, a: number, b: number];
 
 export function rgbToOklab(rgb: ArrayLike<number>): OkLab {
-  const r = toLinear(rgb[0]);
-  const g = toLinear(rgb[1]);
-  const b = toLinear(rgb[2]);
+  return linearToOklab([toLinear(rgb[0]), toLinear(rgb[1]), toLinear(rgb[2])]);
+}
+
+/** OKLab of a colour given in linear light (0–1, not gamma-encoded). */
+export function linearToOklab(rgb: ArrayLike<number>): OkLab {
+  const r = rgb[0];
+  const g = rgb[1];
+  const b = rgb[2];
   const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
   const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
   const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);

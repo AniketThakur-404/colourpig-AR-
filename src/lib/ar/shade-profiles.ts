@@ -37,13 +37,39 @@ export interface HairShadeProfile {
    * hair-shaders.ts). Unset for darker shades, whose blend is unchanged.
    */
   lighten?: number;
+  /**
+   * Light shades (No.7 and lighter): drawn by lightShade in hair-shaders.ts. The hair's
+   * shadows, mids and highlights are mapped onto `stops` (the shade as worn) and its strand
+   * detail is laid back on top. See buildLightLut in tone-curve.ts.
+   */
+  light?: boolean;
+  /**
+   * Comparison only (page opened with ?oldLift): No.7, No.8, No.9 drawn by the earlier
+   * liftToShade in hair-shaders.ts, which lifts the hair onto `liftRgb` (the catalogue colour,
+   * sRGB 0–1) in linear light.
+   */
+  lift?: boolean;
+  liftRgb?: Rgb;
 }
+
+/** ?oldLift in the address: draw No.7–9 the earlier way, for side-by-side comparison */
+const OLD_LIFT = typeof window !== "undefined" && new URLSearchParams(window.location.search).has("oldLift");
+
+/** The shades drawn by liftToShade under ?oldLift, and their catalogue colours */
+const LIFT_SHADES: Record<string, string> = {
+  "shade-7": "#BE966C",
+  "shade-8": "#D2A982",
+  "shade-9": "#E3C9AD",
+};
 
 /** Swatch lightness (OKLab L) from which a shade counts as light: No.7 is 0.68, No.6 0.47 */
 const LIGHT_SWATCH_L = 0.6;
 
 /** The `lighten` setting for a dye shade with this swatch colour */
 const lightenFor = (swatch: OkLch) => (swatch.L >= LIGHT_SWATCH_L ? 0.6 : undefined);
+
+/** Whether a dye shade with this swatch colour is drawn as a light shade (see `light`) */
+const isLight = (swatch: OkLch) => swatch.L >= LIGHT_SWATCH_L;
 
 /**
  * Each shade's swatch photo (public/images/products/swatches/clean) measured in OKLab:
@@ -253,8 +279,14 @@ export function getHairShadeProfile(shade: ProfiledShade): HairShadeProfile {
   const natural = shade.id !== "shade-0-0";
   const swatch = SWATCH_OKLAB[shade.id] ?? oklchOf(hexToRgb(shade.hex) ?? stops[MID_STOP]);
   const profile: HairShadeProfile = natural
-    ? { kind: "colour", stops, natural, swatch, lighten: lightenFor(swatch) }
+    ? { kind: "colour", stops, natural, swatch, lighten: lightenFor(swatch), light: isLight(swatch) }
     : { kind: "colour", stops };
+  const liftHex = OLD_LIFT ? LIFT_SHADES[shade.id] : undefined;
+  if (liftHex && profile.natural) {
+    profile.light = false;
+    profile.lift = true;
+    profile.liftRgb = hexToRgb(liftHex)!;
+  }
   profileCache.set(cacheKey(shade), profile);
   return profile;
 }
@@ -286,6 +318,7 @@ export function loadSwatchProfile(shade: ProfiledShade): Promise<HairShadeProfil
         natural: true,
         swatch,
         lighten: lightenFor(swatch),
+        light: isLight(swatch),
         stops,
       };
       profileCache.set(key, profile);
