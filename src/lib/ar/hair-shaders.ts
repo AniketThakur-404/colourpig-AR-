@@ -403,6 +403,14 @@ void main() {
   float wideChange = max(dot(residualWide, LUMA), 0.65 * max(residualWide.r, max(residualWide.g, residualWide.b)));
   float changed = smoothstep(0.015, 0.05, max(localChange, 2.0 * wideChange));
   float keepAligned = uHold * confidence * (1.0 - changed);
+  // No reliable match with the last frame (the tracker gives up easily, on a small nod or a
+  // soft picture): rather than drop the history and let the edge flicker with every wobble of
+  // the model, hold it the way the darker shades do, in place, wherever the picture here has
+  // not changed
+  if (confidence <= 0.0) {
+    aligned = before;
+    keepAligned = keepCover;
+  }
   // A newly clear background pixel cannot retain a coloured trail, even when
   // its colour happens to resemble hair and the image match is ambiguous.
   if (cover < 0.02 && textureLod(uMomentA, vUv, 2.0).a < 0.02) keepAligned = 0.0;
@@ -679,11 +687,14 @@ void main() {
     // The mask's own say, before the soft outer edge and the pull-back from skin
     float support = clamp(coverSolid + (1.0 - coverSolid) * mixedIn, 0.0, 1.0);
 
-    // How much coloured hair lies within about 9 picture pixels
+    // How much coloured hair lies close by: within about 1/75 of the head crop (the grey-zone
+    // grid covers that crop), so the reach grows as the face comes nearer the camera, and
+    // never less than 9 picture pixels
+    vec2 reach = max(9.0 * uTexel, 0.013 / max(uZoneRoi.zw, vec2(0.001)));
     float ring = 0.0;
     for (int i = 0; i < 8; i++) {
       float angle = float(i) * 0.785398 + 0.3927;
-      ring += coverAt(uv + vec2(cos(angle), sin(angle)) * 9.0 * uTexel);
+      ring += coverAt(uv + vec2(cos(angle), sin(angle)) * reach);
     }
     ring /= 8.0;
 
@@ -718,7 +729,10 @@ void main() {
       backHere = mix(backHere, localBack.rgb / max(localBack.a, 0.003), smoothstep(0.003, 0.05, localBack.a));
 
       vec3 apart = hairHere - backHere;
-      vec3 off = source - backHere;
+      // Judged on the picture slightly blurred: on the sharp one, camera grain alone moves a
+      // pixel's share from frame to frame, and under a light colour that shows as a flicker
+      // all along the edge of the hair
+      vec3 off = textureLod(uFrame, uv, 2.0).rgb - backHere;
       float distance2 = max(dot(apart, apart), 0.0001);
       // 0: the background's colour. 1: the hair's (or beyond it: darker hair still)
       float share = clamp(dot(off, apart) / distance2, 0.0, 1.0);
@@ -739,10 +753,15 @@ void main() {
       // or not. (A small share is skin in shadow, not hair, and counts for little.)
       // Only part-hair pixels, though: something wholly dark that the mask left out beside
       // the hair is an eyebrow or a collar
-      float joined = smoothstep(0.1, 0.35, ring) * (1.0 - smoothstep(0.7, 0.92, share));
+      float joined = smoothstep(0.06, 0.45, ring) * (1.0 - smoothstep(0.6, 0.95, share));
+      // Wholly dark pixels with coloured hair across nearly half of what surrounds them are
+      // the hair's own edge: its underside along the hairline, or its outer edge where the
+      // mask trails a moving head. (An eyebrow or collar beside the hair has far less of it
+      // around.) Left alone they ring a light colour with a dark line
+      joined += smoothstep(0.3, 0.65, ring) * smoothstep(0.6, 0.95, share);
       float alpha = share * smoothstep(0.1, 0.35, share) * max(smoothstep(0.1, 0.5, support), joined);
       // All hair: recoloured with its own detail. Part hair: only the hair in it changes colour
-      vec3 change = mix(swap, target - source, smoothstep(0.7, 0.95, share));
+      vec3 change = mix(swap, target - source, smoothstep(0.6, 0.95, share));
       vec3 matted = clamp(source + alpha * uStrength * change, 0.0, 1.0);
       result = mix(result, matted, trust);
       applied = mix(applied, alpha, trust);

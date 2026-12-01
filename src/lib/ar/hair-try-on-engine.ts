@@ -1575,7 +1575,7 @@ export class HairTryOnEngine {
         let value = now;
         if (held) {
           value = matte[i];
-        } else if (blend && (!this.lightMode || this.historyConfidence > 0) && !moved?.[(y >> 1) * MOVE_SIDE + (x >> 1)]) {
+        } else if (blend && !moved?.[(y >> 1) * MOVE_SIDE + (x >> 1)]) {
           // Where the picture is still: follow a big change at once (something came in front of
           // the hair) and smooth small ones (the model wavering). The smoothing can be firm
           // because the drawing passes re-fit the mask's edge to each new picture anyway.
@@ -1584,7 +1584,9 @@ export class HairTryOnEngine {
           const change = now - before;
           const size = change < 0 ? -change : change;
           if (size <= 0.35) {
-            if (this.lightMode) {
+            // (Light shades without a reliable match to the last frame smooth in place, as the
+            // darker shades do: this is the still part of the picture)
+            if (this.lightMode && this.historyConfidence > 0) {
               const keep = (1 - (0.3 + size * 2)) * this.historyConfidence;
               value = now + (before - now) * keep;
             } else {
