@@ -37,6 +37,8 @@ export interface StabilityReport {
   jitter: number;
   /** Mean edge distance (picture px) on moving frames */
   lag: number;
+  /** 90th percentile of the drawn edge's distance from the model's edge (picture px), on moving frames: the worst places */
+  lag90: number;
   /** Mean edge distance (picture px) on still frames */
   offset: number;
   /** Share of model hair (> 0.5) drawn under 0.5, % */
@@ -109,9 +111,21 @@ export class StabilityMeter {
   private toRawHair = new Float32Array(0);
   private seen = 0;
 
-  private sums = { frames: 0, moving: 0, jitter: 0, jitterN: 0, lag: 0, offset: 0, stillFrames: 0, missed: 0, missedN: 0, leak: 0, leakSum: 0, leakN: 0 };
+  private sums = { frames: 0, moving: 0, jitter: 0, jitterN: 0, lag: 0, lag90: 0, offset: 0, stillFrames: 0, missed: 0, missedN: 0, leak: 0, leakSum: 0, leakN: 0 };
 
+  private stored: TryOnProbeFrame[] = [];
+
+  /**
+   * Keeps a copy of the frame; the measuring happens in report(), after the video, so the
+   * check doesn't slow the frames it measures. (About 0.4 MB a frame.)
+   */
   add(frame: TryOnProbeFrame) {
+    const pixels = new Uint8Array(frame.width * frame.height * 4);
+    pixels.set(frame.pixels);
+    this.stored.push({ ...frame, pixels, raw: Float32Array.from(frame.raw), roi: { ...frame.roi } });
+  }
+
+  private analyse(frame: TryOnProbeFrame) {
     const { width, height, pixels, raw, roi, frameWidth, frameHeight } = frame;
     const n = width * height;
     if (width !== this.width || height !== this.height) {
@@ -173,6 +187,7 @@ export class StabilityMeter {
       distanceTo(this.rawEdge, width, height, this.toRawEdge);
       let a = 0;
       let an = 0;
+      const far: number[] = [];
       let b = 0;
       let bn = 0;
       const cap = EDGE_CAP / scale;
@@ -180,6 +195,7 @@ export class StabilityMeter {
         if (this.coverEdge[i]) {
           a += Math.min(this.toRawEdge[i], cap);
           an++;
+          far.push(Math.min(this.toRawEdge[i], cap));
         }
         if (this.rawEdge[i]) {
           b += Math.min(this.toCoverEdge[i], cap);
@@ -191,6 +207,8 @@ export class StabilityMeter {
         if (moving) {
           s.moving++;
           s.lag += distance;
+          far.sort((x, y) => x - y);
+          s.lag90 += far[Math.floor(far.length * 0.9)] * scale;
         } else {
           s.stillFrames++;
           s.offset += distance;
@@ -217,12 +235,15 @@ export class StabilityMeter {
   }
 
   report(): StabilityReport {
+    for (const frame of this.stored) this.analyse(frame);
+    this.stored = [];
     const s = this.sums;
     return {
       frames: s.frames,
       movingFrames: s.moving,
       jitter: s.jitterN ? (s.jitter / s.jitterN) * 1000 : 0,
       lag: s.moving ? s.lag / s.moving : 0,
+      lag90: s.moving ? s.lag90 / s.moving : 0,
       offset: s.stillFrames ? s.offset / s.stillFrames : 0,
       missed: s.missedN ? (s.missed / s.missedN) * 100 : 0,
       leak: s.leakN ? (s.leak / s.leakN) * 100 : 0,
