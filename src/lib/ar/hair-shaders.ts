@@ -187,6 +187,7 @@ uniform sampler2D uBackField;
 uniform vec4 uSkin; // rgb: the wearer's skin tone. a: how far it can be trusted to tell skin from their hair
 uniform vec2 uSkinVeto; // brightness relative to skin from which a skin-coloured pixel starts and ends counting as skin
 uniform float uThreshold; // mask confidence counted as half hair (0.4 before tuning existed)
+uniform int uLightMode;   // 1 while a light shade (No.7+) is worn: see lightCover
 
 const vec3 LUMA = vec3(0.299, 0.587, 0.114);
 
@@ -266,6 +267,48 @@ vec2 hairCover(float matte, float nearHair, vec3 source, vec2 uv) {
   }
 
   return vec2(cover, mixedIn);
+}
+
+/*
+ * Light shades only (No.7 and lighter, precise pipeline). A light shade shows every mask
+ * mistake that a dark one hides:
+ *  - Hair the model missed right beside hair it found (the fringe, sideburns, hair above the
+ *    ears) stays dark. A pixel within about 8 picture pixels of sure hair (uGrowLod), coloured
+ *    like the hair there, and neither skin-coloured nor like the background around it, is
+ *    covered too.
+ *  - Colour on the wall. Where the model sees no hair at all (under 0.1) and the pixel is the
+ *    colour of the background around it, nothing is covered.
+ */
+uniform float uGrowLod;
+
+float lightCover(float cover, float model, vec3 source, vec2 uv) {
+  vec4 hairNear = textureLod(uHairField, uv, uGrowLod);
+  vec4 hairField = nearby(uHairField, uv);
+  vec4 backField = nearby(uBackField, uv);
+  if (hairField.a < 0.003 || backField.a < 0.003) return cover;
+  vec3 hairHere = hairField.rgb / hairField.a;
+  vec3 backHere = backField.rgb / backField.a;
+  vec3 apart = hairHere - backHere;
+  float distance2 = max(dot(apart, apart), 0.0001);
+  vec3 off = source - backHere;
+  // 0: exactly the background colour. 1: as far from it as the hair is
+  float unlikeBack = sqrt(dot(off, off) / distance2);
+  // Only where hair and background are told apart by colour
+  float distinct = smoothstep(0.05, 0.14, distance2);
+
+  if (hairNear.a > 0.003) {
+    vec3 hairLocal = hairNear.rgb / hairNear.a;
+    float near = smoothstep(0.03, 0.2, hairNear.a);
+    float match = 1.0 - smoothstep(0.06, 0.14, length(source - hairLocal));
+    float y = dot(source, LUMA);
+    float skinY = max(dot(uSkin.rgb, LUMA), 0.02);
+    vec3 tint = source / max(y, 0.02) - uSkin.rgb / skinY;
+    float skinLike = (1.0 - smoothstep(0.012, 0.05, dot(tint, tint))) * smoothstep(uSkinVeto.x, uSkinVeto.y, y / skinY);
+    float grow = near * match * distinct * smoothstep(0.35, 0.6, unlikeBack) * (1.0 - uSkin.a * skinLike);
+    cover = max(cover, grow);
+  }
+
+  return cover * (1.0 - (1.0 - smoothstep(0.05, 0.1, model)) * distinct * (1.0 - smoothstep(0.25, 0.5, unlikeBack)));
 }`;
 
 /*
@@ -298,15 +341,23 @@ void main() {
   // anywhere near, there is none here, however hair-coloured the pixel. Where it is sure,
   // the pixel is hair whatever its colour: a grey strand, or a glint of light on black hair
   matte = min(matte, smoothstep(0.02, 0.2, textureLod(uMomentA, vUv, 2.0).a));
-  matte = max(matte, smoothstep(0.8, 0.95, textureLod(uMomentA, vUv, 0.0).a));
+  // (Light shades: a softer rule from a slightly smoothed mask. Read sharp, the 256 px mask's
+  // steps show along the edge of a light colour)
+  float sure = uLightMode == 1
+    ? smoothstep(0.85, 0.98, textureLod(uMomentA, vUv, 1.0).a)
+    : smoothstep(0.8, 0.95, textureLod(uMomentA, vUv, 0.0).a);
+  matte = max(matte, sure);
   vec2 decided = hairCover(matte, textureLod(uMomentA, vUv, 1.0).a, source, vUv);
   float cover = decided.x;
+  if (uLightMode == 1) cover = lightCover(cover, textureLod(uMomentA, vUv, 0.0).a, source, vUv);
   float y = dot(source, LUMA);
 
   // Has the picture changed here since the last frame? Compared slightly blurred, so
-  // camera grain doesn't count as movement
+  // camera grain doesn't count as movement; and over a wider area too, so the colour's edge
+  // counts as moving when what is beside it moves (else it would hold its old place)
   vec3 change = textureLod(uFrame, vUv, 1.5).rgb - textureLod(uPrevFrame, vUv, 1.5).rgb;
-  float moved = smoothstep(0.015, 0.05, abs(dot(change, LUMA)));
+  vec3 changeWide = textureLod(uFrame, vUv, 3.5).rgb - textureLod(uPrevFrame, vUv, 3.5).rgb;
+  float moved = smoothstep(0.015, 0.05, max(abs(dot(change, LUMA)), 2.0 * abs(dot(changeWide, LUMA))));
   float keep = uHold * (1.0 - moved);
 
   vec4 before = texture(uPrevSteady, vUv);
@@ -458,8 +509,10 @@ vec3 lightShade(vec3 source, vec3 fine, vec3 blurred, float sure) {
   L0 = mix(min(L0, uEdgeCapL), L0, sure);
   base = mix(min(base, uEdgeCapL), base, sure);
   vec4 shade = texture(uLut, vec2(base * (255.0 / 256.0) + 0.5 / 256.0, 0.5));
-  // (Grainy dark hair gives back less of its detail: much of it is noise)
-  float L1 = clamp(shade.r + (L0 - base) * uLightDetail * (1.0 - 0.4 * uLightDenoise), 0.0, 0.98);
+  // (Grainy dark hair gives back less of its detail where it is darkest, where it is mostly
+  // noise; its lit strands keep theirs)
+  float gain = uLightDetail * mix(1.0 - 0.5 * uLightDenoise, 1.0, smoothstep(0.12, 0.3, base));
+  float L1 = clamp(shade.r + (L0 - base) * gain, 0.0, 0.98);
   vec2 ab = (shade.gb - 0.5) / 5.0 * clamp(L1 / max(shade.r, 1e-3), 0.0, 1.0); // 5: LIGHT_AB_SCALE
   return mix(source, fromOklab(vec3(L1, ab)), uMix);
 }
@@ -535,7 +588,9 @@ void main() {
     // still keeps it off skin)
     float fade = smoothstep(0.1, 0.8, around / 8.0) * (1.0 - uPullBack * uSkin.a * skin);
     cover *= fade;
-    mixedIn *= fade;
+    // (Light shades keep the hair share of mixed pixels recoloured right to the edge: faded,
+    // the old dark hair in them shows as a dark outline)
+    if (uLightShade == 0) mixedIn *= fade;
   }
 
   // No.7–9: a pixel the mask counts as partly hair takes the shade more fully, as most of it is
@@ -589,7 +644,7 @@ void main() {
   if (uLightShade == 1) {
     // Base: the picture slightly blurred (about 2 picture pixels), its light and shade without
     // strands. Grainy dark hair (uLightDenoise) reads its detail a little smoother
-    vec3 fine = mix(source, textureLod(uFrame, uv, 1.0).rgb, uLightDenoise);
+    vec3 fine = mix(source, textureLod(uFrame, uv, 1.0).rgb, 0.5 * uLightDenoise);
     colour = lightShade(source, fine, textureLod(uFrame, uv, 1.25).rgb, smoothstep(0.5, 0.95, cover));
   } else if (uNatural == 1) {
     if (uLiftShade == 1) {
