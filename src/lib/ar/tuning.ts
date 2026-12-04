@@ -36,11 +36,11 @@ export const DEFAULT_TUNING: TryOnTuning = {
   chromaFloor: 0.35,
   maskThreshold: 0.3,
   guidedRadius: 10,
-  feather: 8,
+  feather: 11,
   lightLift: 0.85,
   lightStrength: 0.88,
-  lightDetail: 1.15,
-  lightPullBack: 0.5,
+  lightDetail: 1.6,
+  lightPullBack: 0.85,
 };
 
 export const TUNING_SLIDERS: { key: keyof TryOnTuning; label: string; min: number; max: number; step: number }[] = [

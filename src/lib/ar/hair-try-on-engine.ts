@@ -38,7 +38,6 @@ import {
 import { LUT_SIZE, buildToneLut, lightDenoise } from "./tone-curve";
 import { oklabLightness } from "./oklab";
 import { DEFAULT_TUNING, type TryOnTuning } from "./tuning";
-import { estimateMaskMotion } from "./mask-motion";
 
 /*
  * MediaPipe's runtime and model, served from public/mediapipe.
@@ -129,7 +128,7 @@ const SCENE = 48;
 const SCENE_EVERY = 4;
 
 /** Share of the previous frame's mask and brightness kept wherever the picture hasn't moved */
-const STEADY_HOLD = 0.72;
+const STEADY_HOLD = 0.78;
 
 const BACKDROP: Rgb = [13 / 255, 21 / 255, 28 / 255]; // obsidian
 
@@ -141,15 +140,8 @@ const DEFAULT_HAIR_L = DEFAULT_HAIR.map((v) => {
   return oklabLightness(byte, byte, byte);
 });
 
-/*
- * Light shades only (No.7 and lighter), where any hair the mask misses shows as a dark strand:
- *  - face skin caps the hair mask only where the model is surer of skin by this margin (0–255),
- *    so thin fringe strands on the forehead keep their colour;
- *  - a small patch of hair inside the head's box and within NEAR_MAIN_HAIR mask pixels of the
- *    main head of hair is kept (a fringe the model saw as a separate piece).
- */
-const SKIN_MARGIN = 38;
-const NEAR_MAIN_HAIR = 4;
+/** Light shades (No.7+): margin (0–255) by which face skin must beat hair before capping hairline roots */
+const SKIN_MARGIN = 45;
 
 export type TryOnErrorCode =
   | "unsupported"
@@ -268,12 +260,7 @@ function link(gl: WebGL2RenderingContext, fragment: string, uniforms: string[]):
 }
 
 /** Uniforms of the coverage decision that the steady and composite passes share */
-const COVER_UNIFORMS = ["uHairRange", "uHairField", "uBackField", "uSkin", "uSkinVeto", "uThreshold", "uLightMode"];
-
-/** Light shades: width of the soft outer edge, in picture pixels (the others use the tuning's) */
-const LIGHT_FEATHER = 3;
-/** Light shades: how far coverage grows from sure hair into hair-coloured pixels, in picture pixels */
-const LIGHT_GROW = 8;
+const COVER_UNIFORMS = ["uHairRange", "uHairField", "uBackField", "uSkin", "uSkinVeto", "uThreshold"];
 
 /** Reads the brightness below which each share `qs` of the histogram's weight falls. */
 function quantiles(hist: ArrayLike<number>, total: number, qs: readonly number[], out: Float32Array | number[]) {
@@ -290,7 +277,6 @@ function quantiles(hist: ArrayLike<number>, total: number, qs: readonly number[]
 }
 
 const sameRoi = (a: Roi, b: Roi) => a.x === b.x && a.y === b.y && a.size === b.size;
-const IDENTITY_HISTORY = new Float32Array([1, 0, 0, 0, 1, 0, 0, 0, 1]);
 
 /** Shrinks a square mask by `radius` pixels (a minimum filter), in place. */
 function minFilter(values: Uint8Array, scratch: Uint8Array, radius: number) {
@@ -361,47 +347,6 @@ function recrop(from: Float32Array, to: Float32Array, side: number, previous: Ro
       const upper = from[o] + (from[o + 1] - from[o]) * tx;
       const lower = from[o + side] + (from[o + side + 1] - from[o + side]) * tx;
       to[i] = upper + (lower - upper) * ty;
-    }
-  }
-}
-
-/** Samples previous image-aligned history through a current-to-previous frame transform. */
-function reproject(
-  from: Float32Array,
-  to: Float32Array,
-  side: number,
-  previous: Roi,
-  current: Roi,
-  transform: Float32Array,
-  width: number,
-  height: number,
-  outside: number
-) {
-  if (sameRoi(previous, current) && transform.every((value, index) => value === IDENTITY_HISTORY[index])) {
-    to.set(from);
-    return;
-  }
-  for (let y = 0, i = 0; y < side; y++) {
-    const v = (current.y + ((y + 0.5) / side) * current.size) / height;
-    for (let x = 0; x < side; x++, i++) {
-      const u = (current.x + ((x + 0.5) / side) * current.size) / width;
-      const px = (transform[0] * u + transform[3] * v + transform[6]) * width;
-      const py = (transform[1] * u + transform[4] * v + transform[7]) * height;
-      const fx = ((px - previous.x) / previous.size) * side - 0.5;
-      const fy = ((py - previous.y) / previous.size) * side - 0.5;
-      if (fx < 0 || fy < 0 || fx > side - 1 || fy > side - 1) {
-        to[i] = outside;
-        continue;
-      }
-      const ix = Math.floor(fx);
-      const iy = Math.floor(fy);
-      const nx = Math.min(ix + 1, side - 1);
-      const ny = Math.min(iy + 1, side - 1);
-      const tx = fx - ix;
-      const ty = fy - iy;
-      const upper = from[iy * side + ix] * (1 - tx) + from[iy * side + nx] * tx;
-      const lower = from[ny * side + ix] * (1 - tx) + from[ny * side + nx] * tx;
-      to[i] = upper * (1 - ty) + lower * ty;
     }
   }
 }
@@ -556,9 +501,6 @@ export class HairTryOnEngine {
   private cropChange = new Float32Array(MOVE_PIXELS);
   private cropRows = new Float32Array(MOVE_PIXELS);
   private prevCropRoi: Roi | null = null;
-  /** Image-derived motion for light-shade history; never inferred from a changing mask shape. */
-  private historyTransform = new Float32Array(IDENTITY_HISTORY);
-  private historyConfidence = 0;
   private moved = new Uint8Array(MOVE_PIXELS);
   private movedScratch = new Uint8Array(MOVE_PIXELS);
   /** Recent hair area in picture pixels (eased), and frames held in a row (see HOLD_SHRINK) */
@@ -636,10 +578,6 @@ export class HairTryOnEngine {
   private hasFace = false;
   /** The drawn mask before stray patches and face skin are taken out (redone when the shade changes) */
   private rawBytes = new Uint8Array(MASK_PIXELS);
-  /** Box around hair and face in the mask, from the last model run */
-  private headBox = { x0: 0, y0: 0, x1: -1, y1: -1 };
-  private nearMask = new Uint8Array(MASK_PIXELS);
-  private nearScratch = new Uint8Array(MASK_PIXELS);
   private split = -1;
   private frame = 0;
   // Self-pacing (see MIN_FRAME_MS)
@@ -897,11 +835,6 @@ export class HairTryOnEngine {
         "uPrevSteady",
         "uFitLod",
         "uHold",
-        "uGrowLod",
-        "uHistoryTransform",
-        "uHistoryConfidence",
-        "uFeather",
-        "uTexel",
         ...COVER_UNIFORMS,
       ]);
     } else {
@@ -1015,15 +948,6 @@ export class HairTryOnEngine {
     }
     this.profile = profile;
     this.lutStale = true;
-    if (isLight !== wasLight) {
-      this.historyTransform.set(IDENTITY_HISTORY);
-      this.historyConfidence = 0;
-      // The light tracker uses 2x2 pixel means, while the established dark path samples
-      // every other pixel. Do not compare grids with different sample centres.
-      this.prevCropRoi = null;
-      this.steadyFresh = true;
-    }
-    // Light shades keep fringe strands that the others leave out
     if (isLight !== wasLight && this.hasMatte) this.finishMask();
     this.requestDraw();
   }
@@ -1279,8 +1203,6 @@ export class HairTryOnEngine {
     this.roi = this.fullRoi(source);
     this.hasMatte = false;
     this.prevCropRoi = null;
-    this.historyTransform.set(IDENTITY_HISTORY);
-    this.historyConfidence = 0;
     this.hairAreaAverage = 0;
     this.heldFrames = 0;
     this.hasFace = false;
@@ -1542,26 +1464,17 @@ export class HairTryOnEngine {
       this.probeRoi = this.roi;
       this.probeReady = true;
     }
-    // Light shades need current face boundaries every frame: reusing the previous position
-    // on alternate frames clips/reveals a moving fringe. Tone/body measurements keep their
-    // existing cadence, as does the face mask for shades 1-6.
-    const face = measure || this.lightMode ? masks[this.faceIndex]?.getAsFloat32Array() : undefined;
+    const face = steady || measure ? masks[this.faceIndex]?.getAsFloat32Array() : undefined;
+    const body = masks[this.bodyIndex]?.getAsFloat32Array();
     const matte = this.matte;
     const bytes = this.maskBytes;
     const blend = steady && this.hasMatte;
     // The crop this mask was made from (still in roiCanvas: the next one is drawn after this)
     const crop = steady ? this.roiCtx.getImageData(0, 0, MASK, MASK).data : null;
-    const moved = crop ? this.markMoved(crop, hair, source) : null;
+    const moved = crop ? this.markMoved(crop) : null;
     // The last mask, moved and scaled to where the hair is now, so smoothing against it doesn't
     // pull the colour back to where the head was
-    // A changing segmentation centroid is not evidence of head movement. Light shades use
-    // motion measured from the picture itself and never freeze an unaligned mask on dropout.
-    const held = blend && !this.lightMode ? this.followHead(hair) : false;
-    if (blend && this.lightMode && this.historyConfidence > 0) {
-      // setRoi has already carried the CPU history into this.roi, so both grids use it.
-      reproject(matte, this.matteScratch, MASK, this.roi, this.roi, this.historyTransform, source.width, source.height, 0);
-      matte.set(this.matteScratch);
-    }
+    const held = blend ? this.followHead(hair) : false;
 
     let x0 = MASK;
     let y0 = MASK;
@@ -1584,16 +1497,11 @@ export class HairTryOnEngine {
           const change = now - before;
           const size = change < 0 ? -change : change;
           if (size <= 0.35) {
-            // (Light shades without a reliable match to the last frame smooth in place, as the
-            // darker shades do: this is the still part of the picture)
-            if (this.lightMode && this.historyConfidence > 0) {
-              const keep = (1 - (0.3 + size * 2)) * this.historyConfidence;
-              value = now + (before - now) * keep;
-            } else {
-              value = before + change * (0.3 + size * 2);
-            }
+            value = before + change * (0.3 + size * 2);
           }
         }
+        const bodyBlock = body !== undefined && body[i] > 0.15 ? 1 - clamp((body[i] - 0.15) / 0.3, 0, 1) : 1;
+        value *= bodyBlock;
         matte[i] = value;
 
         const isHair = now > 0.5;
@@ -1615,7 +1523,6 @@ export class HairTryOnEngine {
     this.maskRoi = this.roi;
 
     this.rawBytes.set(bytes);
-    this.headBox = { x0, y0, x1, y1 };
     this.dropStrayBlobs(bytes);
     this.updateFace(face);
     this.applySkin(bytes);
@@ -1624,7 +1531,6 @@ export class HairTryOnEngine {
     const hairShare = (hairPixels * pixelsPerMaskPixel) / (source.width * source.height);
 
     if (measure) {
-      const body = masks[this.bodyIndex]?.getAsFloat32Array();
       this.measure(source, face, body, !steady, crop);
       this.report(hairShare > 0.004, steady);
       this.trackHead(source, x0, y0, x1, y1, hairPixels, steady);
@@ -1703,49 +1609,19 @@ export class HairTryOnEngine {
    * Which mask pixels the picture moved under since the model's last run (see MOVE_LEVEL), from
    * the crop the model saw. Null the first time, when there is nothing to compare with.
    */
-  private markMoved(crop: Uint8ClampedArray, hair: Float32Array, source: Source): Uint8Array | null {
+  private markMoved(crop: Uint8ClampedArray): Uint8Array | null {
     const luma = this.cropLuma;
-    // Light tracking uses centred 2x2 means to match its pixel-centre coordinate system
-    // and reduce aliasing. Preserve the established every-other-pixel path for shades 1-6.
     for (let y = 0, j = 0; y < MOVE_SIDE; y++) {
       for (let x = 0; x < MOVE_SIDE; x++, j++) {
         const i = (y * 2 * MASK + x * 2) * 4;
-        if (this.lightMode) {
-          const below = i + MASK * 4;
-          const r = crop[i] + crop[i + 4] + crop[below] + crop[below + 4];
-          const g = crop[i + 1] + crop[i + 5] + crop[below + 1] + crop[below + 5];
-          const b = crop[i + 2] + crop[i + 6] + crop[below + 2] + crop[below + 6];
-          luma[j] = (r * 77 + g * 150 + b * 29) / 1024;
-        } else {
-          luma[j] = (crop[i] * 77 + crop[i + 1] * 150 + crop[i + 2] * 29) >> 8;
-        }
+        luma[j] = (crop[i] * 77 + crop[i + 1] * 150 + crop[i + 2] * 29) >> 8;
       }
     }
     const had = this.prevCropRoi;
     let result: Uint8Array | null = null;
-    this.historyTransform.set(IDENTITY_HISTORY);
-    this.historyConfidence = 0;
     if (had) {
       let prev = this.prevCropLuma;
-      if (this.lightMode) {
-        const motion = estimateMaskMotion({
-          current: luma,
-          previous: this.prevCropLuma,
-          side: MOVE_SIDE,
-          currentRoi: this.roi,
-          previousRoi: had,
-          frameWidth: source.width,
-          frameHeight: source.height,
-          hair,
-          hairSide: MASK,
-        });
-        this.historyTransform.set(motion.transform);
-        this.historyConfidence = clamp(motion.confidence, 0, 1);
-      }
-      if (this.lightMode && this.historyConfidence > 0) {
-        reproject(prev, this.cropScratch, MOVE_SIDE, had, this.roi, this.historyTransform, source.width, source.height, -1000);
-        prev = this.cropScratch;
-      } else if (!sameRoi(had, this.roi)) {
+      if (!sameRoi(had, this.roi)) {
         // The crop moved: compare like with like (anything new at the edge counts as moving)
         recrop(prev, this.cropScratch, MOVE_SIDE, had, this.roi, -1000);
         prev = this.cropScratch;
@@ -1816,33 +1692,9 @@ export class HairTryOnEngine {
     if (sizes.length <= 2) return;
     const largest = Math.max(...sizes);
     const smallest = largest * 0.15;
-    // (Only worked out when some patch would be dropped)
-    const keep =
-      this.lightMode && sizes.some((size, label) => label > 0 && size < smallest)
-        ? this.nearMainHair(labels, sizes.length, sizes.indexOf(largest))
-        : null;
     for (let i = 0; i < MASK_PIXELS; i++) {
-      if (labels[i] && sizes[labels[i]] < smallest && !keep?.[labels[i]]) bytes[i] = 0;
+      if (labels[i] && sizes[labels[i]] < smallest) bytes[i] = 0;
     }
-  }
-
-  /**
-   * Light shades: which patches (by label) lie inside the head's box and within NEAR_MAIN_HAIR
-   * mask pixels of the main head of hair, such as a fringe the model saw as a separate piece.
-   */
-  private nearMainHair(labels: Int32Array, count: number, main: number): Uint8Array {
-    const near = this.nearMask;
-    for (let i = 0; i < MASK_PIXELS; i++) near[i] = labels[i] === main ? 255 : 0;
-    growMask(near, this.nearScratch, NEAR_MAIN_HAIR);
-    const keep = new Uint8Array(count);
-    const { x0, y0, x1, y1 } = this.headBox;
-    for (let y = Math.max(0, y0); y <= Math.min(MASK - 1, y1); y++) {
-      for (let x = Math.max(0, x0); x <= Math.min(MASK - 1, x1); x++) {
-        const i = y * MASK + x;
-        if (labels[i] && near[i]) keep[labels[i]] = 1;
-      }
-    }
-    return keep;
   }
 
   /** Redoes the drawn mask from the model's answer after the rules for it changed (a new shade). */
@@ -1861,7 +1713,7 @@ export class HairTryOnEngine {
    * This part keeps the shrunk face mask; applySkin uses it.
    */
   private updateFace(face: Float32Array | undefined) {
-    // The face mask arrives each light-shade frame (alternate frames otherwise).
+    // The face mask arrives every other frame.
     if (face) {
       const keep = this.faceMask;
       for (let i = 0; i < MASK_PIXELS; i++) keep[i] = (face[i] > 0 ? Math.min(face[i], 1) : 0) * 255;
@@ -1876,8 +1728,6 @@ export class HairTryOnEngine {
   private applySkin(bytes: Uint8Array) {
     if (!this.hasFace || !sameRoi(this.faceRoi, this.maskRoi)) return;
     const skin = this.faceMask;
-    // Light shades fade across the existing confidence margin instead of toggling a hard
-    // cap on/off when hair and skin scores wobble by a single quantized level.
     if (this.lightMode) {
       for (let i = 0; i < MASK_PIXELS; i++) {
         const before = bytes[i];
@@ -2377,10 +2227,9 @@ export class HairTryOnEngine {
     const trust = this.hasSkin ? 1 - clamp((this.skinLookalike - 0.01) / 0.03, 0, 1) : 0;
     gl.uniform4f(uniforms.uSkin, this.skin[0], this.skin[1], this.skin[2], trust);
     // Brightness (relative to skin) from which a skin-coloured pixel counts as skin. Light shades
-    // start higher: a dark strand lying on skin is dimmer than skin and must keep its colour
-    if (this.lightMode) gl.uniform2f(uniforms.uSkinVeto, 0.8, 0.92);
+    // start higher so dark hairline roots keep their colour while forehead skin stays protected.
+    if (this.lightMode) gl.uniform2f(uniforms.uSkinVeto, 0.75, 0.9);
     else gl.uniform2f(uniforms.uSkinVeto, 0.62, 0.8);
-    gl.uniform1i(uniforms.uLightMode, this.lightMode ? 1 : 0);
   }
 
   /** Fallback pipeline: sharpen the model's mask onto the real hairline. */
@@ -2566,14 +2415,8 @@ export class HairTryOnEngine {
     gl.uniform1i(uniforms.uMomentA, 9);
     gl.uniform1i(uniforms.uPrevSteady, 8);
     gl.uniform1f(uniforms.uFitLod, 1);
-    // Light shades' grow (lightCover): the hair-colour picture read at a blur reaching LIGHT_GROW
-    gl.uniform1f(uniforms.uGrowLod, clamp(Math.log2(LIGHT_GROW / (source.width / Math.max(this.fieldsWidth, 1))), 0, 3));
     // A photo, or the first camera frame, has nothing earlier to blend with
     gl.uniform1f(uniforms.uHold, this.steadyFresh || source.kind !== "camera" ? 0 : STEADY_HOLD);
-    gl.uniformMatrix3fv(uniforms.uHistoryTransform, false, this.historyTransform);
-    gl.uniform1f(uniforms.uHistoryConfidence, this.historyConfidence);
-    gl.uniform1f(uniforms.uFeather, LIGHT_FEATHER);
-    gl.uniform2f(uniforms.uTexel, 1 / source.width, 1 / source.height);
     this.setCoverUniforms(gl, uniforms);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
 
@@ -2809,7 +2652,7 @@ export class HairTryOnEngine {
     if (lift) gl.uniform3f(uniforms.uShadeRgb, lift[0], lift[1], lift[2]);
     gl.uniform1f(uniforms.uHairMeanLin, this.hairMeanLin);
     gl.uniform1f(uniforms.uRelGain, this.relGain);
-    gl.uniform1f(uniforms.uFeather, light ? LIGHT_FEATHER : tuning.feather);
+    gl.uniform1f(uniforms.uFeather, tuning.feather);
     gl.uniform2f(uniforms.uTexel, 1 / source.width, 1 / source.height);
   }
 }
