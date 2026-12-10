@@ -336,7 +336,9 @@ function buildCatalog(data: CatalogQueryResult): Catalog {
     return {
       ...base,
       name: draft.name,
-      hex: content?.hex ?? base.hex,
+      // The brand's HEX reference codes (OFFICIAL_SHADES) win; Shopify's swatch colour only
+      // for shades the site doesn't know yet
+      hex: local?.hex ?? content?.hex ?? base.hex,
       price: starter.price,
       cardImage: cardImage ?? base.cardImage,
       swatchImage: photo(/swatch/i) ?? base.swatchImage,

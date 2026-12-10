@@ -428,6 +428,9 @@ export class HairTryOnEngine {
   private frameIndex = 0;
   private framesLoaded = 0;
   private maskTex: WebGLTexture | null = null;
+  /** The face mask for the composite (light shades keep their skin rules to the face with it) */
+  private faceTex: WebGLTexture | null = null;
+  private faceStale = true;
   private lutTex: WebGLTexture | null = null;
   private zoneTex: WebGLTexture | null = null;
   private matteTex: WebGLTexture | null = null;
@@ -815,6 +818,8 @@ export class HairTryOnEngine {
       "uPullBack",
       "uFeather",
       "uTexel",
+      "uFace",
+      "uFaceRoi",
       ...COVER_UNIFORMS,
     ]);
     if (this.precise) {
@@ -851,6 +856,8 @@ export class HairTryOnEngine {
     const mipmapped = gl.LINEAR_MIPMAP_LINEAR;
     this.frameTexes = Array.from({ length: CAMERA_DELAY + 2 }, () => this.makeTexture(gl, mipmapped));
     this.maskTex = this.makeTexture(gl, gl.LINEAR);
+    this.faceTex = this.makeTexture(gl, gl.LINEAR);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, 1, 1, 0, gl.RED, gl.UNSIGNED_BYTE, new Uint8Array(1));
     this.zoneTex = this.makeTexture(gl, gl.LINEAR);
     this.lutTex = this.makeTexture(gl, gl.LINEAR);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, LUT_SIZE, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, this.lutBytes);
@@ -1206,6 +1213,7 @@ export class HairTryOnEngine {
     this.hairAreaAverage = 0;
     this.heldFrames = 0;
     this.hasFace = false;
+    this.faceStale = true;
     this.hasHairMean = false;
     this.hasHairTones = false;
     this.hasSkin = false;
@@ -1721,6 +1729,7 @@ export class HairTryOnEngine {
       minFilter(keep, this.faceScratch, Math.max(1, Math.round(3 / unit)));
       this.faceRoi = this.roi;
       this.hasFace = true;
+      this.faceStale = true;
     }
   }
 
@@ -2469,6 +2478,13 @@ export class HairTryOnEngine {
       this.zoneStale = false;
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, ZONES, ZONES, 0, gl.RED, gl.UNSIGNED_BYTE, this.zoneBytes);
     }
+    gl.activeTexture(gl.TEXTURE12);
+    gl.bindTexture(gl.TEXTURE_2D, this.faceTex);
+    if (this.faceStale) {
+      this.faceStale = false;
+      if (this.hasFace) gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, MASK, MASK, 0, gl.RED, gl.UNSIGNED_BYTE, this.faceMask);
+      else gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, 1, 1, 0, gl.RED, gl.UNSIGNED_BYTE, new Uint8Array(1));
+    }
     if (animate) this.strength += (1 - this.strength) * 0.16;
     const wearing = this.profile !== null && this.hasMatte;
 
@@ -2519,6 +2535,9 @@ export class HairTryOnEngine {
       source.height / zones.size
     );
     gl.uniform3f(uniforms.uBackdrop, BACKDROP[0], BACKDROP[1], BACKDROP[2]);
+    gl.uniform1i(uniforms.uFace, 12);
+    const face = this.faceRoi;
+    gl.uniform4f(uniforms.uFaceRoi, face.x / source.width, face.y / source.height, source.width / face.size, source.height / face.size);
     this.setNaturalUniforms(gl, uniforms, source);
     gl.uniform1i(uniforms.uProbe, 0);
     gl.drawArrays(gl.TRIANGLES, 0, 3);

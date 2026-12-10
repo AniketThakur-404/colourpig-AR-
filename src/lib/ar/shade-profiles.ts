@@ -4,17 +4,19 @@
  * A head of hair is never one flat colour: it runs from deep, saturated
  * shadows between the strands to pale highlights where the light catches it.
  * Each shade is therefore described by seven tones, from the darkest 3% of
- * the hair up to the brightest 3%, measured from the brand's own on-model
- * photo of that shade (public/images/results/model_shade_*.jpg). The try-on
- * lays those tones over the wearer's own light and shadow.
+ * the hair up to the brightest 3%. Their colour comes from the brand's HEX
+ * reference code for the shade (OFFICIAL_SHADES in data/shades.ts); how far
+ * they spread from shadow to highlight was measured from the brand's own
+ * on-model photo of that shade (public/images/results/model_shade_*.jpg).
+ * The try-on lays those tones over the wearer's own light and shadow.
  *
  * A flat swatch is no use for this: it is lit evenly from the front, so it is
  * far brighter than the same shade worn, and painting hair with swatch tones
  * gives a flat, wig-like result.
  */
 
-import { swatchThumbnail, type ShadeProduct } from "@/data/shades";
-import { oklchOf, type OkLch } from "./oklab";
+import { OFFICIAL_SHADES, swatchThumbnail, type ShadeProduct } from "@/data/shades";
+import { oklchOf, rgbOfOklch, type OkLch } from "./oklab";
 
 export type Rgb = [number, number, number];
 
@@ -45,8 +47,8 @@ export interface HairShadeProfile {
   light?: boolean;
   /**
    * Comparison only (page opened with ?oldLift): No.7, No.8, No.9 drawn by the earlier
-   * liftToShade in hair-shaders.ts, which lifts the hair onto `liftRgb` (the catalogue colour,
-   * sRGB 0–1) in linear light.
+   * liftToShade in hair-shaders.ts, which lifts the hair onto `liftRgb` (the shade's HEX
+   * reference colour, sRGB 0–1) in linear light.
    */
   lift?: boolean;
   liftRgb?: Rgb;
@@ -55,14 +57,10 @@ export interface HairShadeProfile {
 /** ?oldLift in the address: draw No.7–9 the earlier way, for side-by-side comparison */
 const OLD_LIFT = typeof window !== "undefined" && new URLSearchParams(window.location.search).has("oldLift");
 
-/** The shades drawn by liftToShade under ?oldLift, and their catalogue colours */
-const LIFT_SHADES: Record<string, string> = {
-  "shade-7": "#BE966C",
-  "shade-8": "#D2A982",
-  "shade-9": "#E3C9AD",
-};
+/** The shades drawn by liftToShade under ?oldLift */
+const LIFT_SHADES = ["shade-7", "shade-8", "shade-9"];
 
-/** Swatch lightness (OKLab L) from which a shade counts as light: No.7 is 0.68, No.6 0.47 */
+/** Swatch lightness (OKLab L) from which a shade counts as light: No.7 is 0.65, No.6 0.56 */
 const LIGHT_SWATCH_L = 0.6;
 
 /** The `lighten` setting for a dye shade with this swatch colour */
@@ -72,21 +70,11 @@ const lightenFor = (swatch: OkLch) => (swatch.L >= LIGHT_SWATCH_L ? 0.6 : undefi
 const isLight = (swatch: OkLch) => swatch.L >= LIGHT_SWATCH_L;
 
 /**
- * Each shade's swatch photo (public/images/products/swatches/clean) measured in OKLab:
- * the mean lightness, mean chroma and mean hue over the middle of the swatch. This is the
- * colour the dye blend moves the hair toward.
+ * The brand's HEX reference code of a shade the site knows (data/shades.ts). The try-on
+ * reads it from there, not from the catalogue, so a swatch colour set in Shopify can't change
+ * how a shade is drawn.
  */
-const deg = (d: number) => (d * Math.PI) / 180;
-const SWATCH_OKLAB: Record<string, OkLch> = {
-  "shade-1": { L: 0.264, C: 0.0025, h: deg(-43.9) },
-  "shade-3": { L: 0.228, C: 0.0109, h: deg(44.6) },
-  "shade-4": { L: 0.361, C: 0.0256, h: deg(60.8) },
-  "shade-5": { L: 0.423, C: 0.0324, h: deg(53.8) },
-  "shade-6": { L: 0.474, C: 0.05, h: deg(63.5) },
-  "shade-7": { L: 0.682, C: 0.0753, h: deg(66.8) },
-  "shade-8": { L: 0.746, C: 0.0732, h: deg(63.8) },
-  "shade-9": { L: 0.836, C: 0.0501, h: deg(67.5) },
-};
+const officialHex = (id: string) => OFFICIAL_SHADES.find((s) => s.id === id)?.hex;
 
 /** Share of the hair that is darker than each tone */
 export const STOP_QUANTILES = [0.03, 0.15, 0.3, 0.5, 0.7, 0.85, 0.97] as const;
@@ -107,23 +95,35 @@ function hexToRgb(hex: string): Rgb | null {
 }
 
 /**
- * Tones of each shade as worn, shadow → highlight. Measured by running the
- * try-on's own hair segmentation over the on-model photo of each shade and
- * averaging the hair pixels around each of STOP_QUANTILES.
+ * How each shade spreads from shadow to highlight when worn: for each of the seven tones,
+ * its OKLab lightness and chroma as multiples of the shade's HEX reference colour's. No
+ * colour is stored here, only the shape. Measured by running the try-on's own hair
+ * segmentation over the on-model photo of each shade and averaging the hair pixels around
+ * each of STOP_QUANTILES. The tones' hue is the reference colour's throughout.
  */
-const WORN_TONES: Record<string, string[]> = {
-  "shade-1": ["#020404", "#060809", "#0A0C0D", "#111312", "#1C1C1B", "#292927", "#42403D"],
-  "shade-3": ["#0A0301", "#110905", "#160F09", "#1D1610", "#271F19", "#342C25", "#4D443C"],
-  "shade-4": ["#0A0603", "#160E09", "#1F150D", "#281D14", "#34281E", "#42352A", "#5E5044"],
-  "shade-5": ["#0E0703", "#201209", "#2D1B0E", "#3A2615", "#493220", "#59412E", "#785F4C"],
-  "shade-6": ["#150A03", "#2B1909", "#392410", "#483019", "#593E26", "#6A4E35", "#896C52"],
-  "shade-7": ["#1E1106", "#412811", "#57391D", "#6B4A2B", "#7F5C3C", "#93704E", "#B6936F"],
-  "shade-8": ["#301F12", "#573A23", "#6C4B30", "#7E5C3F", "#926F50", "#A48263", "#C4A384"],
-  "shade-9": ["#4D3728", "#795D49", "#8A6E59", "#9C806B", "#AC927D", "#BCA491", "#D5C2B2"],
+const WORN_SHAPE: Record<string, { L: number[]; C: number[] }> = {
+  "shade-1": { L: [0.386, 0.5, 0.578, 0.697, 0.856, 1.061, 1.411], C: [1.5, 1.5, 1.5, 1.5, 1.5, 1.5, 1.5] },
+  "shade-3": { L: [0.489, 0.656, 0.77, 0.907, 1.082, 1.314, 1.725], C: [1.97, 1.61, 1.54, 1.48, 1.52, 1.57, 1.66] },
+  "shade-4": { L: [0.352, 0.479, 0.571, 0.668, 0.796, 0.941, 1.224], C: [0.52, 0.67, 0.86, 0.93, 0.99, 1.03, 1.05] },
+  "shade-5": { L: [0.324, 0.47, 0.572, 0.682, 0.802, 0.937, 1.195], C: [0.56, 0.89, 1.12, 1.27, 1.36, 1.38, 1.35] },
+  "shade-6": { L: [0.334, 0.492, 0.594, 0.7, 0.819, 0.944, 1.167], C: [0.52, 0.78, 0.9, 1.0, 1.06, 1.07, 1.06] },
+  "shade-7": { L: [0.282, 0.444, 0.547, 0.643, 0.739, 0.838, 1.007], C: [0.4, 0.69, 0.79, 0.85, 0.87, 0.88, 0.87] },
+  "shade-8": { L: [0.345, 0.504, 0.593, 0.674, 0.763, 0.846, 0.988], C: [0.47, 0.74, 0.82, 0.84, 0.86, 0.82, 0.79] },
+  "shade-9": { L: [0.428, 0.6, 0.67, 0.742, 0.811, 0.879, 0.988], C: [0.8, 0.95, 0.95, 0.92, 0.86, 0.77, 0.62] },
 };
 
+/** A measured shade's seven worn tones, coloured from its HEX reference code; null if not measured. */
+function wornTones(id: string): Rgb[] | null {
+  const shape = WORN_SHAPE[id];
+  const hex = officialHex(id);
+  const reference = hex ? hexToRgb(hex) : null;
+  if (!shape || !reference) return null;
+  const { L, C, h } = oklchOf(reference);
+  return shape.L.map((l, i) => rgbOfOklch({ L: L * l, C: C * shape.C[i], h }));
+}
+
 /**
- * Brightness of the brightest surfaces in the photos WORN_TONES was measured
+ * Brightness of the brightest surfaces in the photos WORN_SHAPE was measured
  * from. The engine compares the wearer's scene against this to light the shade
  * the way their own scene is lit.
  */
@@ -272,16 +272,16 @@ export function getHairShadeProfile(shade: ProfiledShade): HairShadeProfile {
   const cached = profileCache.get(cacheKey(shade));
   if (cached) return cached;
 
-  const measured = WORN_TONES[shade.id];
-  const stops = measured ? measured.map((hex) => hexToRgb(hex)!) : tonesFromHex(shade.hex);
+  const measured = wornTones(shade.id);
+  const stops = measured ?? tonesFromHex(shade.hex);
 
   // Clear's silver replaces the hair's tones; every dye shade keeps the wearer's own
   const natural = shade.id !== "shade-0-0";
-  const swatch = SWATCH_OKLAB[shade.id] ?? oklchOf(hexToRgb(shade.hex) ?? stops[MID_STOP]);
+  const swatch = oklchOf(hexToRgb(officialHex(shade.id) ?? shade.hex) ?? stops[MID_STOP]);
   const profile: HairShadeProfile = natural
     ? { kind: "colour", stops, natural, swatch, lighten: lightenFor(swatch), light: isLight(swatch) }
     : { kind: "colour", stops };
-  const liftHex = OLD_LIFT ? LIFT_SHADES[shade.id] : undefined;
+  const liftHex = OLD_LIFT && LIFT_SHADES.includes(shade.id) ? officialHex(shade.id) : undefined;
   if (liftHex && profile.natural) {
     profile.light = false;
     profile.lift = true;
@@ -300,7 +300,7 @@ const swatchProfiles = new Map<string, Promise<HairShadeProfile | null>>();
  * Once resolved, getHairShadeProfile returns the same profile.
  */
 export function loadSwatchProfile(shade: ProfiledShade): Promise<HairShadeProfile | null> {
-  if (WORN_TONES[shade.id] || getHairShadeProfile(shade).kind === "gloss") return Promise.resolve(null);
+  if (WORN_SHAPE[shade.id] || getHairShadeProfile(shade).kind === "gloss") return Promise.resolve(null);
 
   const key = cacheKey(shade);
   let pending = swatchProfiles.get(key);
