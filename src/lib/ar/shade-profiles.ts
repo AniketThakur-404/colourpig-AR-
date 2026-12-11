@@ -72,8 +72,16 @@ const LIGHT_SWATCH_L = 0.6;
 /** The `lighten` setting for a dye shade with this swatch colour */
 const lightenFor = (swatch: OkLch) => (swatch.L >= LIGHT_SWATCH_L ? 0.6 : undefined);
 
+/**
+ * No.7 and lighter are now drawn the way No.1–6 are (the dye blend, `natural` in hair-shaders.ts):
+ * it only changes the colour of the wearer's own strands, so the hair keeps its real shape and
+ * texture. The separate light-shade painter redrew the hair from a tone table and read as a wig
+ * sitting on the head. Open the page with ?lightShade to compare with that earlier way.
+ */
+const LIGHT_PAINTER = typeof window !== "undefined" && new URLSearchParams(window.location.search).has("lightShade");
+
 /** Whether a dye shade with this swatch colour is drawn as a light shade (see `light`) */
-const isLight = (swatch: OkLch) => swatch.L >= LIGHT_SWATCH_L;
+const isLight = (swatch: OkLch) => LIGHT_PAINTER && swatch.L >= LIGHT_SWATCH_L;
 
 /**
  * The brand's HEX reference code of a shade the site knows (data/shades.ts). The try-on

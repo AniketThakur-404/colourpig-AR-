@@ -9,6 +9,8 @@ export interface TryOnTuning {
   lift: number;
   /** How much of the recoloured hair replaces the original */
   strength: number;
+  /** The same as `lift`, for No.7 (lighter shades go a little further): they have much further to go than No.1–6 */
+  blondeLift: number;
   /** Least chroma, as a share of the swatch's, that the darkest strands get */
   chromaFloor: number;
   /** Hair probability counted as half hair */
@@ -33,6 +35,7 @@ export interface TryOnTuning {
 export const DEFAULT_TUNING: TryOnTuning = {
   lift: 0.2,
   strength: 0.75,
+  blondeLift: 0.5,
   chromaFloor: 0.35,
   maskThreshold: 0.3,
   guidedRadius: 10,
@@ -46,6 +49,7 @@ export const DEFAULT_TUNING: TryOnTuning = {
 export const TUNING_SLIDERS: { key: keyof TryOnTuning; label: string; min: number; max: number; step: number }[] = [
   { key: "lift", label: "Lift (mean toward swatch)", min: 0, max: 0.6, step: 0.01 },
   { key: "strength", label: "Strength", min: 0, max: 1, step: 0.01 },
+  { key: "blondeLift", label: "No.7-9: lift (how light)", min: 0.2, max: 0.75, step: 0.01 },
   { key: "chromaFloor", label: "Chroma floor", min: 0, max: 1, step: 0.01 },
   { key: "maskThreshold", label: "Mask threshold", min: 0.15, max: 0.6, step: 0.01 },
   { key: "guidedRadius", label: "Guided filter radius (px)", min: 4, max: 24, step: 1 },

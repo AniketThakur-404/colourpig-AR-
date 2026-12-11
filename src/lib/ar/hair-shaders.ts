@@ -363,6 +363,9 @@ uniform float uFeather;    // soft outer edge, in frame pixels
 uniform vec2 uTexel;       // one frame pixel, in uv
 uniform sampler2D uFace;   // the model's face-skin mask (light shades: where the skin rules apply)
 uniform vec4 uFaceRoi;     // maps frame uv into it (same form as uRoi)
+// Light shades, the hairline: brightness, relative to the wearer's lit skin, of x: their hair,
+// y and z: where a skin-coloured pixel starts and ends counting as skin. w: how far to trust it (0 = off)
+uniform vec4 uHairline;
 ${HAIR_COVER}
 
 in vec2 vUv;
@@ -442,6 +445,7 @@ vec3 natural(vec3 source) {
   float L0 = toOklab(source).x;
   float mean1 = mix(uHairMeanL, uTargetLCh.x, uLift);
   float L1 = mix(mean1 + (L0 - uHairMeanL), L0 * mean1 / max(uHairMeanL, 1e-3), uLighten);
+  if (uLighten > 0.0) L1 = min(L1, 0.94); // shine on lightened hair stops short of white
   float C1 = uTargetLCh.y * clamp(L1 / max(uTargetLCh.x, 1e-3), uChromaFloor, 1.0);
   vec3 recoloured = fromOklab(vec3(L1, C1 * cos(uTargetLCh.z), C1 * sin(uTargetLCh.z)));
   return mix(source, recoloured, uMix);
@@ -589,17 +593,14 @@ void main() {
   float edgeWeight = 0.0;
   float edgeAlpha = 0.0;
   vec3 edgeSwap = vec3(0.0);
-  float skinEdge = 0.0;      // see the hair-meets-skin split below
-  float skinEdgeShare = 0.0;
-  float skinEdgeSupport = 0.0;
-  vec3 skinEdgeHair = vec3(0.0);
-  float maskSays = max(cover, mixedIn); // the mask's own say, before the rules below
   float edgeBand = 0.0;      // see the brightness cap at the end
   vec3 edgeHairNew = vec3(0.0);
   float edgeSides = 0.0;     // 1: the two sides of the edge were measured
   float edgeInnerY = 0.0;
-  vec3 edgeInnerNew = vec3(0.0); // the recoloured hair just inside the edge
   float edgeOuterY = 0.0;
+  float pureHair = 0.0;      // how surely a pixel near the edge is all hair (see the end)
+  float partSkin = 0.0;      // how far a pixel is the wearer's skin, from the first trace of it
+  float coverMask = cover;   // the mask's own say, before the soft edge
   if (uLightShade == 1 && uGloss == 0 && uPrecise == 1) {
     // (Kept tight: at 1.2% of the head crop, a face close to the camera had the shade reach
     // 30–50 pixels down the forehead as a pale veil)
@@ -614,8 +615,7 @@ void main() {
     }
     ring /= 8.0;
     // Further out (1.6x): the soft shadow band under the hairline (part hair, part skin in the hair's
-    // shade) lies beyond the near ring, and left as it was it shows as a dark line between the
-    // new colour and the lit skin. Only part-hair pixels may use it
+    // shade) lies beyond the near ring. Only part-hair pixels may use it
     float ringFar = 0.0;
     for (int i = 0; i < 8; i++) {
       float angle = float(i) * 0.785398;
@@ -632,52 +632,55 @@ void main() {
     }
     ringStrand /= 8.0;
     if (max(max(ring, ringFar), ringStrand) > 0.02) {
+      // Skin. The mask is generous: it reaches a few pixels past the hair onto the forehead, the
+      // temples and the skin showing between strands, most of all where the hair's own shadow
+      // makes that skin dark. Under a dark shade nobody sees it. A light shade painted that skin
+      // as a flat pale band with a traced edge, the lace of a wig. So here the picture decides,
+      // pixel by pixel: one with the wearer's skin colouring that is lighter than their hair is
+      // skin and takes no colour, whatever the mask says; one as dark as their hair is hair and
+      // takes all of it. The colour then ends where each strand ends, not where the mask does.
+      // What can't be told apart (skin in deep shadow, or thin roots over skin) is left as it is
+      // and reads as the hair's shadow on the skin. Only beside the face: a beige wall has skin's
+      // colouring too. Colouring is read from the picture slightly blurred (camera grain is
+      // strongest in colour), brightness from the steadied pixel, so the edge follows the strands
+      float gate = 1.0;
+      float faceHere = faceAt(uv);
+      if (uSkin.a * uHairline.w > 0.0) {
+        float faceNear = faceHere;
+        for (int i = 0; i < 8; i++) {
+          float angle = float(i) * 0.785398;
+          vec2 dir = vec2(cos(angle), sin(angle)) * reach;
+          faceNear = max(faceNear, max(faceAt(uv + dir * 2.5), faceAt(uv + dir * 6.0)));
+        }
+        float skinLevel = max(dot(uSkin.rgb, LUMA), 0.02);
+        vec3 calm = textureLod(uFrame, uv, 2.0).rgb;
+        vec3 calmTint = calm / max(dot(calm, LUMA), 0.02) - uSkin.rgb / skinLevel;
+        float bright = dot(held, LUMA) / skinLevel;
+        float skinLike = uSkin.a * uHairline.w * (1.0 - smoothstep(0.012, 0.05, dot(calmTint, calmTint)))
+          * (1.0 - smoothstep(1.7, 2.1, bright)) * smoothstep(0.05, 0.5, faceNear);
+        gate = 1.0 - skinLike * smoothstep(uHairline.y, uHairline.z, bright);
+        // Where the hair thins out toward the skin its pixels are a little lighter and warmer
+        // than the hair, long before they look like skin. Read as shine they came out paler than
+        // the hair itself: a pale line just inside the hairline. They are held to the hair beside
+        // them instead (see the cap at the end). True shine on dark hair has no warmth and is kept
+        vec3 near1 = textureLod(uFrame, uv, 1.0).rgb;
+        vec3 warmth = near1 / max(dot(near1, LUMA), 0.02) - uSkin.rgb / skinLevel;
+        partSkin = uSkin.a * uHairline.w * (1.0 - smoothstep(0.03, 0.12, dot(warmth, warmth)))
+          * (1.0 - smoothstep(1.7, 2.1, bright)) * smoothstep(0.05, 0.5, faceNear)
+          * smoothstep(uHairline.x, uHairline.y, bright);
+      }
+
       vec4 hairField = nearby(uHairField, uv);
       // The nearest background counts most: forehead skin, not the wall behind the head
       vec4 backField = textureLod(uBackField, uv, 2.0) + 0.5 * textureLod(uBackField, uv, 3.0) + 0.25 * textureLod(uBackField, uv, 4.5);
       if (hairField.a > 0.003 && backField.a > 0.003) {
-        vec3 apart = hairField.rgb / hairField.a - backField.rgb / backField.a;
+        vec3 backHere = backField.rgb / backField.a;
+        vec3 apart = hairField.rgb / hairField.a - backHere;
         vec3 soft = textureLod(uFrame, uv, 1.25).rgb;
-        vec3 off = soft - backField.rgb / backField.a;
+        vec3 off = soft - backHere;
         float distance2 = max(dot(apart, apart), 0.0001);
         float share = clamp(dot(off, apart) / distance2, 0.0, 1.0);
-
-        // Skin. With darker skin in front of a pale wall, forehead skin lies between the wall's
-        // colour and the hair's, and by that measure counts as part hair: the shade was painted
-        // onto the forehead as a pale band. So a pixel with the wearer's skin colouring is also
-        // measured against their skin, and the smaller share counts: lit skin has none.
-        // (No outright skin veto: a beige wall has skin's colouring too, and vetoing it brings
-        // back the dark outline round the hair; see also faceNear)
-        float skinY = max(dot(uSkin.rgb, LUMA), 0.02);
-        float softY = max(dot(soft, LUMA), 0.02);
-        vec3 tint = soft / softY - uSkin.rgb / skinY;
-        // Only next to the face: a beige wall has skin's colouring too, and these rules on the
-        // hair's outer edge against it left a pale halo and a jagged edge
-        float faceNear = faceAt(uv);
-        for (int i = 0; i < 8; i++) {
-          float angle = float(i) * 0.785398;
-          faceNear = max(faceNear, faceAt(uv + vec2(cos(angle), sin(angle)) * reach * 2.5));
-        }
-        // (Very dark pixels' colouring says nothing, black hair over the temple passed as skin;
-        // and the face mask is coarse, so it fades in gently rather than in visible steps)
-        float skinTint = uSkin.a * (1.0 - smoothstep(0.012, 0.05, dot(tint, tint)))
-          * smoothstep(0.25, 0.45, softY / skinY) * smoothstep(0.05, 0.5, faceNear);
-        vec3 hairNow = hairField.rgb / hairField.a;
-        vec3 skinApart = hairNow - uSkin.rgb;
-        float shareSkin = clamp(dot(soft - uSkin.rgb, skinApart) / max(dot(skinApart, skinApart), 0.0001), 0.0, 1.0);
-        // Skin just under the hair is in its shade, darker than the wearer's lit skin, and so
-        // reads as a small share of hair; given that share of a light shade it became a warm
-        // beige band along the hairline, the edge of a wig. Small shares measured against the
-        // skin count as none
-        shareSkin *= smoothstep(0.15, 0.45, shareSkin);
-        share = mix(share, min(share, shareSkin), skinTint);
-        // The same, sharper (for skin showing between strands) and wider (how much of the
-        // surroundings is hair)
-        float skinSpan = max(dot(skinApart, skinApart), 0.0001);
-        vec3 fineSkin = held; // steadied: grain must not flicker the skin/hair decision
-        float shareSkinFine = clamp(dot(fineSkin - uSkin.rgb, skinApart) / skinSpan, 0.0, 1.0);
-        float hairOnSkin = shareSkinFine * smoothstep(0.15, 0.45, shareSkinFine);
-        float shareSkinWide = clamp(dot(textureLod(uFrame, uv, 3.0).rgb - uSkin.rgb, skinApart) / skinSpan, 0.0, 1.0);
+        float beyond = dot(off, apart) / distance2; // its place on the line, not capped at 1
         vec3 stray = off - share * apart;
         float onLine = 1.0 - smoothstep(0.03, 0.15, dot(stray, stray) / distance2);
         float distinct = smoothstep(0.02, 0.08, distance2);
@@ -685,18 +688,22 @@ void main() {
         // Wholly dark pixels: hair across much of their surroundings, near or a little further out
         // (a sideburn in front of the ear has hair above and behind it; an eyebrow has little)
         float nearDark = smoothstep(0.25, 0.6, max(ring, 0.9 * ringFar));
+        // ...or simply close to coloured hair, as far out as a part-hair pixel may be. Before, the
+        // part-hair pixels beyond were coloured and these were not: where the mask stops a few
+        // pixels short, that left the hair's own last strands as a dark line inside a pale one.
+        // (Not inside the face, where a dark patch this close to the hair is an eyebrow)
+        nearDark = max(nearDark, smoothstep(0.08, 0.35, ringFar) * (1.0 - smoothstep(0.5, 0.9, faceHere)));
         float need = mix(nearPart, nearDark, smoothstep(0.6, 0.95, share));
         float alpha = share * smoothstep(0.08, 0.3, share) * onLine * distinct * need;
+        // As dark as the hair nearby or darker: all hair. (Darker than the hair's average it lies
+        // past the hair's end of the colour line, which counted it as off the line)
+        float dark = smoothstep(0.65, 0.95, beyond) * distinct;
+        alpha = max(alpha, dark * need);
 
         // Fine hairs: baby hairs where the hairline starts and the sideburn wisps by the ears.
-        // At the try-on's working resolution they rarely show as separate lines; they show as a
-        // band of skin a little darker than the skin beyond, which under a light shade reads as
-        // uncoloured roots. The blurred picture above (and its damping of small shares) leaves
-        // that band alone, so here each pixel takes its own share of hair colour (from the
-        // steadied pixel, so camera grain doesn't flicker it). Not where the surroundings are mostly dark
-        // (an eyebrow, a collar: dense patches, not sparse hairs), and only for colours on the
-        // skin-to-hair line (a freckle or a red mark is off it)
-        vec3 backHere = backField.rgb / backField.a;
+        // Each pixel takes its own share of hair colour (from the steadied pixel, so camera grain
+        // doesn't flicker it). Not where the surroundings are mostly dark (an eyebrow, a collar:
+        // dense patches, not sparse hairs), and only for colours on the skin-to-hair line
         vec3 offSharp = held - backHere;
         float shareSharp = clamp(dot(offSharp, apart) / distance2, 0.0, 1.0);
         float shareWide = clamp(dot(textureLod(uFrame, uv, 3.0).rgb - backHere, apart) / distance2, 0.0, 1.0);
@@ -706,50 +713,25 @@ void main() {
         float strand = shareSharp * smoothstep(0.03, 0.12, shareSharp)
           * (1.0 - smoothstep(0.35, 0.6, shareWide))
           * onLineSharp * distinct * near;
-        strand = mix(strand, min(strand, hairOnSkin), skinTint);
         alpha = max(alpha, strand);
         mixedIn = max(mixedIn, alpha);
+
+        // Hair right at the edge. It used to be drawn as the picture plus the average change of
+        // the hair nearby, which gave every strand there the same flat lift: a matte strip along
+        // the hairline with none of the light and shade the rest of the hair gets, the look of a
+        // cap. A pixel that is surely all hair (hair all round it, or as dark as the hair beside
+        // it) is now drawn strand by strand like the rest; only true part-hair pixels keep the
+        // average change
+        pureHair = max(smoothstep(0.7, 0.97, ring) * smoothstep(0.3, 0.7, coverMask), dark) * (1.0 - partSkin);
+        mixedIn = max(mixedIn, pureHair * max(need, smoothstep(0.3, 0.7, coverMask)));
+
         // Only within the band where the ring of samples crosses the edge; inside the hair a
         // highlight is hair, however close to the wall's colour
         edgeWeight = (1.0 - smoothstep(0.7, 0.97, ring)) * onLine * distinct;
         edgeAlpha = max(alpha, share * onLine * distinct * smoothstep(0.1, 0.5, cover));
-        edgeAlpha = max(edgeAlpha, strand);
-        // Hair the mask covers that is as dark as the hair nearby or darker (a sideburn, the hair
-        // at the back of the head against the wall). Darker than the hair's average it lies past
-        // the hair's end of the colour line, which counted it as off the line: it took only part
-        // of the shade, a flat grey patch that flickered with camera grain. It is all hair
-        float beyond = dot(off, apart) / distance2; // its place on the line, not capped at 1
-        edgeAlpha = max(edgeAlpha, smoothstep(0.65, 0.95, beyond) * smoothstep(0.3, 0.7, cover) * distinct);
+        edgeAlpha = max(edgeAlpha, dark * smoothstep(0.3, 0.7, cover));
 
-        // Skin showing through the hair: a fringe of loose strands over the forehead, which the
-        // model marks as hair all over. A light shade painted the skin between the strands as
-        // well, a pale veil down the forehead. A pixel that is mostly the wearer's skin, in
-        // surroundings that are not mostly hair (inside thick hair, a skin-coloured glint is a
-        // highlight), keeps its skin; only its share of hair takes the shade. At the edge of the
-        // hair (the ring of samples around it is not all hair) the surroundings don't count:
-        // there the mask's soft edge lies over bare skin and half-coloured it, a tan band
-        float skinShow = skinTint * (1.0 - smoothstep(0.1, 0.6, shareSkinFine))
-          * max(1.0 - smoothstep(0.85, 0.98, ring), 1.0 - smoothstep(0.65, 0.9, shareSkinWide));
-        cover *= 1.0 - skinShow;
-        mixedIn = mix(mixedIn, hairOnSkin, skinShow);
-        edgeAlpha = mix(edgeAlpha, min(edgeAlpha, hairOnSkin), skinTint);
-
-        // Where the hair meets skin, the camera blurs dark hair into the skin over several
-        // pixels. Each given its share of a light shade, that blur became a muddy tan band
-        // between the shade and the skin: the edge of a wig. So these pixels show either the
-        // skin as it is or the new colour, and the boundary between the two is sharpened: under ~20% hair shows skin, from ~45% the shade in full, so the roots along
-        // the hairline are covered and the edge is crisp
-        skinEdge = skinTint * (1.0 - smoothstep(0.9, 0.99, ring));
-        skinEdgeShare = shareSkinFine;
-        // Shadowed skin (a temple, under the hairline) looks like part hair by colour alone; it
-        // only turns to the shade where the model sees some hair, or hair surrounds much of it
-        skinEdgeSupport = max(smoothstep(0.02, 0.25, maskSays), smoothstep(0.4, 0.8, ring));
-        // Right against coloured hair (the near ring partly hair), the half-hair pixels the mask
-        // stops short of take part of it, so the shade fades into the skin over a pixel or two
-        // instead of stopping at a dark traced line. Not further out: that grew a tan band
-        skinEdgeSupport = max(skinEdgeSupport, 0.75 * smoothstep(0.12, 0.45, ring));
         vec3 hairOld = hairField.rgb / hairField.a;
-        skinEdgeHair = hairOld;
         edgeSwap = lightShade(hairOld, hairOld, hairOld, 1.0) - hairOld;
         edgeHairNew = hairOld + edgeSwap;
         edgeBand = 1.0 - smoothstep(0.85, 0.99, ring);
@@ -759,13 +741,39 @@ void main() {
         if (dot(toHair, toHair) > 1e-4) {
           vec2 across = normalize(toHair) * reach * 1.2;
           vec3 inner = textureLod(uFrame, uv + across, 2.5).rgb;
-          edgeInnerNew = lightShade(inner, inner, inner, 1.0);
-          edgeInnerY = dot(edgeInnerNew, LUMA);
+          edgeInnerY = dot(lightShade(inner, inner, inner, 1.0), LUMA);
           edgeOuterY = dot(textureLod(uFrame, uv - across, 2.5).rgb, LUMA);
           edgeSides = 1.0;
         }
       }
+      cover *= gate;
+      mixedIn *= gate;
+      edgeAlpha *= gate;
     }
+  }
+
+  // No.7 and lighter, drawn by natural(): the same skin rule as above. The mask reaches a few
+  // pixels onto the forehead and temples; No.1–6 barely change that skin, but a shade this much
+  // lighter than the hair would show on it as a pale band along the hairline. A pixel with the
+  // wearer's skin colouring that is lighter than their hair takes no colour
+  if (uLightShade == 0 && uLiftShade == 0 && uNatural == 1 && uLighten > 0.0 && uPrecise == 1
+      && uSkin.a * uHairline.w > 0.0 && max(cover, mixedIn) > 0.004) {
+    vec2 reach = max(5.0 * uTexel, 0.007 / max(uZoneRoi.zw, vec2(0.001)));
+    float faceNear = faceAt(uv);
+    for (int i = 0; i < 8; i++) {
+      float angle = float(i) * 0.785398;
+      vec2 dir = vec2(cos(angle), sin(angle)) * reach;
+      faceNear = max(faceNear, max(faceAt(uv + dir * 2.5), faceAt(uv + dir * 6.0)));
+    }
+    float skinLevel = max(dot(uSkin.rgb, LUMA), 0.02);
+    vec3 calm = textureLod(uFrame, uv, 2.0).rgb;
+    vec3 calmTint = calm / max(dot(calm, LUMA), 0.02) - uSkin.rgb / skinLevel;
+    float bright = dot(held, LUMA) / skinLevel;
+    float skinLike = uSkin.a * uHairline.w * (1.0 - smoothstep(0.012, 0.05, dot(calmTint, calmTint)))
+      * (1.0 - smoothstep(1.7, 2.1, bright)) * smoothstep(0.05, 0.5, faceNear);
+    float gate = 1.0 - skinLike * smoothstep(uHairline.y, uHairline.z, bright);
+    cover *= gate;
+    mixedIn *= gate;
   }
 
   // No.7–9 (?oldLift only): a pixel the mask counts as partly hair takes the shade more fully
@@ -817,7 +825,7 @@ void main() {
   if (uLightShade == 1) {
     // Keep real strands, shadows, and highlights visible at the edge instead of flattening
     // into a solid border colour.
-    float sure = smoothstep(0.4, 0.95, cover);
+    float sure = smoothstep(0.4, 0.95, cover) * (1.0 - partSkin);
     // (No extra blur against grain: "held" already takes it out, and blurring dulled the strands)
     vec3 fine = held;
     vec3 base = textureLod(uFrame, uv, 1.75).rgb;
@@ -854,39 +862,31 @@ void main() {
     colour = mix(vec3(lightness), colour, clamp((1.0 - lightness) / max(peak - lightness, 0.0001), 0.0, 1.0));
   }
 
-  vec3 result = mix(rest, clamp(colour, 0.0, 1.0), cover * uStrength);
-  if (edgeWeight > 0.0) result = mix(result, clamp(source + edgeAlpha * uStrength * edgeSwap, 0.0, 1.0), edgeWeight);
-  if (skinEdge > 0.004 && vUv.x >= uSplit) {
-    // The skin side shows the pixel as it is (reconstructing the skin under the hair magnified
-    // small errors in the coarse local hair colour into visible blocks)
-    // Each pixel here becomes a blend of its two real neighbours: itself (the skin side) and the
-    // recoloured hair just inside the edge, by its share of hair, sharpened so the change from
-    // hair to skin takes as few pixels as it can. Then the edge has no colour of its own to show
-    // as a line. (Tried before: the whole pixel recoloured as hair and held to lit-hair
-    // brightness gave every pixel the same flat grey-beige, a light line; the flat average shade,
-    // a matte strip; the shade's change added on top of skin, an orange-tan band)
-    float hairShare = smoothstep(0.12, 0.7, skinEdgeShare) * skinEdgeSupport;
-    vec3 hairSide = edgeSides > 0.0 ? edgeInnerNew : clamp(skinEdgeHair + edgeSwap, 0.0, 1.0);
-    vec3 split = mix(held, hairSide, hairShare * uStrength);
-    // (Not on pixels that are nearly all hair: they keep their proportional share, which is
-    // nearly all the shade anyway)
-    result = mix(result, split, skinEdge * (1.0 - smoothstep(0.8, 0.95, skinEdgeShare)));
+  vec3 shaded = clamp(colour, 0.0, 1.0);
+  // Light shades: hair that is surely all hair takes its own colour here too (see pureHair)
+  if (pureHair > 0.0) rest = mix(rest, mix(source, shaded, mixedIn * uStrength), pureHair);
+  vec3 result = mix(rest, shaded, cover * uStrength);
+  if (edgeWeight > 0.0) {
+    vec3 swapped = clamp(source + edgeAlpha * uStrength * edgeSwap, 0.0, 1.0);
+    if (pureHair > 0.0) swapped = mix(swapped, mix(source, shaded, edgeAlpha * uStrength), pureHair);
+    result = mix(result, swapped, edgeWeight);
   }
-  if (edgeBand > 0.0) {
+  float capBand = max(edgeBand, partSkin);
+  if (capBand > 0.0) {
     // At the hair's edge a pixel is part hair, part skin or wall, and its extra brightness came
     // out as shine: a pale line traced round the hair, lighter than the shade on one side and the
     // skin on the other. An edge pixel is held to no brighter than the brighter of the
-    // recoloured hair just inside it and the skin or wall just outside it (the average shade
-    // over a wider area was too light a limit beside shadowed hair at the temple), so the edge
-    // is only a change from one side to the other, never a line of its own. (Not also held to
+    // recoloured hair just inside it and the skin or wall just outside it, so the edge is only a
+    // change from one side to the other, never a line of its own. A pixel that is part skin
+    // (wherever the mask's edge lies) is held to the recoloured hair beside it. (Not also held to
     // no darker: lifting a dark pixel keeps its warm hue, and dark strands turned orange-brown)
     float yResult = dot(result, LUMA);
-    float sides = edgeSides > 0.0 ? max(edgeInnerY, edgeOuterY) * 1.03 : dot(edgeHairNew, LUMA) * 1.04;
-    // (Never below the pixel's own brightness, so skin or a wall left as it is stays so. No
-    // separate "was it recoloured" test: beside a pale wall the shade barely changes a pixel, and
-    // that test switched on and off with camera grain, a flickering outline)
+    // (A touch under it: the hair counted as "beside" includes these lighter pixels themselves)
+    float besideHair = dot(edgeHairNew, LUMA) * 0.92;
+    float sides = edgeSides > 0.0 && edgeBand >= partSkin ? max(edgeInnerY, edgeOuterY) * 1.03 : besideHair;
+    // (Never below the pixel's own brightness, so skin or a wall left as it is stays so)
     float cap = max(y, sides);
-    if (yResult > cap) result = mix(result, result * (cap / yResult), edgeBand);
+    if (yResult > cap) result = mix(result, result * (cap / yResult), capBand);
   }
   outColour = vec4(result, 1.0);
 }`;

@@ -546,6 +546,8 @@ export class HairTryOnEngine {
   private hasSkin = false;
   /** Share of the wearer's own hair that could be mistaken for their skin by colour */
   private skinLookalike = 0;
+  /** The same for the hairline rule of light shades, which starts at lower brightness (see hairlineLevels) */
+  private hairlineLookalike = 0;
 
   // ...and the scene's light, read from a thumbnail of the whole picture
   private sceneCanvas: HTMLCanvasElement;
@@ -848,6 +850,7 @@ export class HairTryOnEngine {
       "uTexel",
       "uFace",
       "uFaceRoi",
+      "uHairline",
       ...COVER_UNIFORMS,
     ]);
     if (this.precise) {
@@ -1246,6 +1249,7 @@ export class HairTryOnEngine {
     this.hasHairTones = false;
     this.hasSkin = false;
     this.skinLookalike = 0;
+    this.hairlineLookalike = 0;
     this.sceneCountdown = 0;
     this.zoneGain.fill(1);
     this.zoneBytes.fill(255);
@@ -1893,6 +1897,8 @@ export class HairTryOnEngine {
     let skinCount = 0;
     let hairCount = 0;
     let lookalikes = 0;
+    let hairlineLookalikes = 0;
+    const hairlineFrom = this.hairlineLevels()[1];
 
     // Every second pixel each way is plenty for stable statistics
     for (let y = y0; y < y1; y += 2) {
@@ -1915,12 +1921,15 @@ export class HairTryOnEngine {
           if (this.hasSkin && m > 0.9) {
             hairCount++;
             const brightness = level / skinWasLevel;
-            if (brightness > 0.71 && brightness < 1.9) {
+            if (brightness > Math.min(0.71, hairlineFrom) && brightness < 1.9) {
               const own = Math.max(level, 5);
               const dr = r / own - (skinWas[0] * 255) / skinWasLevel;
               const dg = g / own - (skinWas[1] * 255) / skinWasLevel;
               const db = b / own - (skinWas[2] * 255) / skinWasLevel;
-              if (dr * dr + dg * dg + db * db < 0.03) lookalikes++;
+              if (dr * dr + dg * dg + db * db < 0.03) {
+                if (brightness > 0.71) lookalikes++;
+                if (brightness > hairlineFrom) hairlineLookalikes++;
+              }
             }
           }
         } else if (face !== undefined && face[i] > 0.8 && (!this.hasSkin || level > skinWasLevel * 0.5)) {
@@ -2002,6 +2011,7 @@ export class HairTryOnEngine {
       // Eased slowly: a hand resting on the hair for a moment mustn't talk the engine out of
       // telling skin from hair
       this.skinLookalike += (lookalikes / hairCount - this.skinLookalike) * (instant ? 1 : 0.04);
+      this.hairlineLookalike += (hairlineLookalikes / hairCount - this.hairlineLookalike) * (instant ? 1 : 0.04);
     }
 
     if (instant || --this.sceneCountdown <= 0) {
@@ -2815,6 +2825,24 @@ export class HairTryOnEngine {
     }
   }
 
+  /**
+   * Light shades, the hairline (see uHairline in hair-shaders.ts). Brightness relative to the wearer's
+   * lit skin of: their hair (its median), and where a skin-coloured pixel starts and ends counting as
+   * skin instead of hair: 12% and 42% of the way from their hair's brightness to their skin's. Skin
+   * in the hair's shadow is far above that; hair, and roots thick enough to matter, below it.
+   * Last: how far the rule can be trusted, 0 when their skin is hardly brighter than their hair, or
+   * when much of their own hair has skin's colouring at that brightness (brown or fair hair in
+   * warm light): then the mask decides alone, as before.
+   */
+  private hairlineLevels(): [hair: number, from: number, to: number, trust: number] {
+    const skin = Math.max(this.skin[0] * 0.299 + this.skin[1] * 0.587 + this.skin[2] * 0.114, 0.02);
+    const hair = Math.min(this.hairTones[3], skin);
+    const span = skin - hair;
+    const apart = clamp((span / skin - 0.15) / 0.2, 0, 1);
+    const own = 1 - clamp((this.hairlineLookalike - 0.02) / 0.06, 0, 1);
+    return [hair / skin, (hair + 0.12 * span) / skin, (hair + 0.42 * span) / skin + 1e-3, this.hasSkin ? apart * own : 0];
+  }
+
   /** The inputs of the dye blend (see `natural` in hair-shaders.ts); Clear doesn't use it. */
   private setNaturalUniforms(gl: WebGL2RenderingContext, uniforms: Program["uniforms"], source: Source) {
     const profile = this.profile;
@@ -2825,8 +2853,14 @@ export class HairTryOnEngine {
 
     gl.uniform1f(uniforms.uHairMeanL, this.hairMeanL);
     gl.uniform3f(uniforms.uTargetLCh, swatch.L, swatch.C, swatch.h);
-    gl.uniform1f(uniforms.uLift, tuning.lift);
-    gl.uniform1f(uniforms.uChromaFloor, tuning.chromaFloor);
+    // No.7 and lighter have far further to go than No.1–6, so they move further toward their swatch,
+    // the lighter the shade the further (No.7's swatch lightness is 0.65)
+    const blonde = profile?.kind === "colour" && (profile.lighten ?? 0) > 0 && !this.lightMode;
+    gl.uniform1f(uniforms.uLift, blonde ? clamp(tuning.blondeLift + 0.5 * (swatch.L - 0.65), tuning.lift, 0.75) : tuning.lift);
+    gl.uniform4f(uniforms.uHairline, ...this.hairlineLevels());
+    // (Lightened hair stays well below its swatch's lightness, and colour that follows lightness
+    // down left it grey: these shades keep most of their swatch's colour instead)
+    gl.uniform1f(uniforms.uChromaFloor, profile?.kind === "colour" && (profile.lighten ?? 0) > 0 && !this.lightMode ? Math.max(tuning.chromaFloor, 0.85) : tuning.chromaFloor);
     gl.uniform1f(uniforms.uLighten, profile?.kind === "colour" ? (profile.lighten ?? 0) : 0);
     // Light shades (No.7+): lightShade, with their own strength, detail and edge pull-back
     const light = this.lightMode;
