@@ -152,6 +152,8 @@ const SKIN_MARGIN = 45;
 const SKIN_AROUND = 12;
 /** How many frames ahead the head crop is placed when the head is moving (see trackHead) */
 const HEAD_LEAD = 2;
+/** Fewer face-skin pixels than this in the crop (of 256 x 256) counts as no face there */
+const FACE_MIN_PIXELS = 60;
 
 export type TryOnErrorCode =
   | "unsupported"
@@ -504,6 +506,8 @@ export class HairTryOnEngine {
   /** Middle of the head last frame, in picture pixels, and how far it moves a frame (eased) */
   private headCentre: { x: number; y: number } | null = null;
   private headVelocity = { x: 0, y: 0 };
+  /** Frames in a row the crop has held no face (see trackHead) */
+  private facelessFrames = 0;
 
   // The model's hair mask, steadied over time
   private matte = new Float32Array(MASK_PIXELS);
@@ -1249,6 +1253,7 @@ export class HairTryOnEngine {
     this.lostFrames = 0;
     this.headCentre = null;
     this.headVelocity = { x: 0, y: 0 };
+    this.facelessFrames = 0;
     this.lastFrameAt = 0;
     this.fpsWindow = { start: 0, frames: 0 };
     this.strength = 0;
@@ -1515,6 +1520,7 @@ export class HairTryOnEngine {
     let x1 = -1;
     let y1 = -1;
     let hairPixels = 0;
+    let facePixels = 0;
 
     for (let y = 0, i = 0; y < MASK; y++) {
       for (let x = 0; x < MASK; x++, i++) {
@@ -1540,7 +1546,9 @@ export class HairTryOnEngine {
 
         const isHair = now > 0.5;
         if (isHair) hairPixels++;
-        if (isHair || (face !== undefined && face[i] > 0.5)) {
+        const isFace = face !== undefined && face[i] > 0.5;
+        if (isFace) facePixels++;
+        if (isHair || isFace) {
           if (x < x0) x0 = x;
           if (x > x1) x1 = x;
           if (y < y0) y0 = y;
@@ -1571,7 +1579,7 @@ export class HairTryOnEngine {
     }
     // The camera's crop follows the head on every frame, not only measuring ones: at every
     // other frame it fell behind a quickly moving head, and the hair outside it went uncoloured
-    if (measure || steady) this.trackHead(source, x0, y0, x1, y1, hairPixels, steady);
+    if (measure || steady) this.trackHead(source, x0, y0, x1, y1, hairPixels, face ? facePixels : -1, steady);
   }
 
   /**
@@ -2191,12 +2199,36 @@ export class HairTryOnEngine {
    * crop, so each move shows as a small jump in the mask; the crop is therefore generous
    * and moves only when the head has clearly left its middle or changed size.
    */
-  private trackHead(source: Source, x0: number, y0: number, x1: number, y1: number, hairPixels: number, steady: boolean) {
+  private trackHead(
+    source: Source,
+    x0: number,
+    y0: number,
+    x1: number,
+    y1: number,
+    hairPixels: number,
+    facePixels: number,
+    steady: boolean
+  ) {
     const current = this.roi;
+    const full = this.fullRoi(source);
+
+    // "Hair" with no face anywhere in the crop is not a head: a dark patch on the wall the crop
+    // was left on when the head moved off quickly. Coloured as the only hair in sight, it kept the
+    // crop on it for good, and the colour never came back to the real hair. After a moment of no
+    // face, look at the whole picture again. (-1: no face mask this frame)
+    if (facePixels >= 0 && current.size !== full.size) {
+      this.facelessFrames = facePixels < FACE_MIN_PIXELS ? this.facelessFrames + 1 : 0;
+      if (this.facelessFrames > 8) {
+        this.facelessFrames = 0;
+        this.headCentre = null;
+        this.headVelocity = { x: 0, y: 0 };
+        this.setRoi(full, steady);
+        return;
+      }
+    }
 
     if (hairPixels < 40 || x1 < x0) {
       // Lost the head: after a moment, look at the whole picture again
-      const full = this.fullRoi(source);
       if (++this.lostFrames > 6 && current.size !== full.size) this.setRoi(full, steady);
       this.headCentre = null;
       return;
@@ -2218,22 +2250,6 @@ export class HairTryOnEngine {
 
     // A moving head: the crop is placed where the head will be when it is next used (the
     // model's answer is read a frame late), so the hair doesn't run out of it and lose its colour
-    if (steady) {
-      const last = this.headCentre;
-      if (last) {
-        this.headVelocity.x = this.headVelocity.x * 0.5 + (centreX - last.x) * 0.5;
-        this.headVelocity.y = this.headVelocity.y * 0.5 + (centreY - last.y) * 0.5;
-      }
-      this.headCentre = { x: centreX, y: centreY };
-      // (Small, slow movement isn't led: it would only nudge the crop, and each move shows as a
-      // small jump in the mask)
-      const speed = Math.hypot(this.headVelocity.x, this.headVelocity.y);
-      if (speed > current.size * 0.01) {
-        centreX += this.headVelocity.x * HEAD_LEAD;
-        centreY += this.headVelocity.y * HEAD_LEAD;
-      }
-    }
-
     // Hair running off the crop (or close to it) while there is more picture beyond it
     const margin = 12;
     const cutOff =
@@ -2241,6 +2257,36 @@ export class HairTryOnEngine {
       (y0 < margin && current.y > 0.5) ||
       (x1 > MASK - 1 - margin && current.x + current.size < source.width - 0.5) ||
       (y1 > MASK - 1 - margin && current.y + current.size < source.height - 0.5);
+    // The head cut off by the crop or by the picture's own edge (a face close to the camera):
+    // the box around it then says little about where its middle is
+    const clipped =
+      cutOff ||
+      left < unit * 2 ||
+      top < unit * 2 ||
+      right > source.width - unit * 2 ||
+      bottom > source.height - unit * 2;
+
+    if (steady) {
+      const last = this.headCentre;
+      if (last && !clipped) {
+        this.headVelocity.x = this.headVelocity.x * 0.5 + (centreX - last.x) * 0.5;
+        this.headVelocity.y = this.headVelocity.y * 0.5 + (centreY - last.y) * 0.5;
+      } else {
+        // (A clipped box's middle jumps as hair goes in and out of view; read as movement it
+        // flung the crop off the head)
+        this.headVelocity = { x: 0, y: 0 };
+      }
+      this.headCentre = { x: centreX, y: centreY };
+      // (Small, slow movement isn't led: it would only nudge the crop, and each move shows as a
+      // small jump in the mask. Never more than a small step, so a misreading can't throw the
+      // crop off the head)
+      const speed = Math.hypot(this.headVelocity.x, this.headVelocity.y);
+      if (speed > current.size * 0.01) {
+        const lead = Math.min(HEAD_LEAD * speed, current.size * 0.12) / speed;
+        centreX += this.headVelocity.x * lead;
+        centreY += this.headVelocity.y * lead;
+      }
+    }
 
     const drift = Math.max(
       Math.abs(centreX - (current.x + current.size / 2)),
