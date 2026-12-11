@@ -46,6 +46,12 @@ export interface HairShadeProfile {
    */
   light?: boolean;
   /**
+   * Light shades: extra strand detail, multiplying the tuning's lightDetail (unset = 1). The
+   * detail is laid on above and below each strand's base, so the shade's colour is unchanged;
+   * only how much of the hairstyle shows through it.
+   */
+  detail?: number;
+  /**
    * Comparison only (page opened with ?oldLift): No.7, No.8, No.9 drawn by the earlier
    * liftToShade in hair-shaders.ts, which lifts the hair onto `liftRgb` (the shade's HEX
    * reference colour, sRGB 0–1) in linear light.
@@ -110,6 +116,15 @@ const WORN_SHAPE: Record<string, { L: number[]; C: number[] }> = {
   "shade-7": { L: [0.282, 0.444, 0.547, 0.643, 0.739, 0.838, 1.007], C: [0.4, 0.69, 0.79, 0.85, 0.87, 0.88, 0.87] },
   "shade-8": { L: [0.345, 0.504, 0.593, 0.674, 0.763, 0.846, 0.988], C: [0.47, 0.74, 0.82, 0.84, 0.86, 0.82, 0.79] },
   "shade-9": { L: [0.428, 0.6, 0.67, 0.742, 0.811, 0.879, 0.988], C: [0.8, 0.95, 0.95, 0.92, 0.86, 0.77, 0.62] },
+};
+
+/**
+ * Extra strand detail for the lightest shades (see HairShadeProfile.detail). No.9 lifts dark hair
+ * furthest and its worn tones span the narrowest range (0.43–0.99 of the reference lightness, where
+ * No.6 spans 0.33–1.17): the strands' light and shade came out too faint to show the hairstyle
+ */
+const LIGHT_DETAIL: Record<string, number> = {
+  "shade-9": 2.0,
 };
 
 /** A measured shade's seven worn tones, coloured from its HEX reference code; null if not measured. */
@@ -279,7 +294,7 @@ export function getHairShadeProfile(shade: ProfiledShade): HairShadeProfile {
   const natural = shade.id !== "shade-0-0";
   const swatch = oklchOf(hexToRgb(officialHex(shade.id) ?? shade.hex) ?? stops[MID_STOP]);
   const profile: HairShadeProfile = natural
-    ? { kind: "colour", stops, natural, swatch, lighten: lightenFor(swatch), light: isLight(swatch) }
+    ? { kind: "colour", stops, natural, swatch, lighten: lightenFor(swatch), light: isLight(swatch), detail: LIGHT_DETAIL[shade.id] }
     : { kind: "colour", stops };
   const liftHex = OLD_LIFT && LIFT_SHADES.includes(shade.id) ? officialHex(shade.id) : undefined;
   if (liftHex && profile.natural) {

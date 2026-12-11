@@ -835,6 +835,7 @@ export class HairTryOnEngine {
       "uRelGain",
       "uLightShade",
       "uLightDetail",
+      "uDetailBoost",
       "uEdgeCapL",
       "uLightDenoise",
       "uProbe",
@@ -2786,6 +2787,7 @@ export class HairTryOnEngine {
     gl.uniform1i(uniforms.uLightShade, light ? 1 : 0);
     gl.uniform1f(uniforms.uMix, light ? tuning.lightStrength : tuning.strength);
     gl.uniform1f(uniforms.uLightDetail, tuning.lightDetail);
+    gl.uniform1f(uniforms.uDetailBoost, profile?.kind === "colour" ? (profile.detail ?? 1) - 1 : 0);
     gl.uniform1f(uniforms.uEdgeCapL, this.hairL[4]);
     gl.uniform1f(uniforms.uLightDenoise, lightDenoise(this.hairL[3]));
     // ?oldLift comparison: No.7–9 by liftToShade instead

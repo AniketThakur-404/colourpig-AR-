@@ -354,6 +354,7 @@ uniform float uRelGain;    // mean of pow(rel, 0.8) over the wearer's hair (meas
 // Light shades, No.7 and lighter (uLightShade = 1): drawn by lightShade below
 uniform int uLightShade;
 uniform float uLightDetail;// strand detail given back on top of the lightened hair (1 = as it was)
+uniform float uDetailBoost;// extra strand-sized detail for the lightest shades (0 = none), see the light branch of main
 uniform float uEdgeCapL;   // OKLab lightness of the wearer's well-lit hair (70th percentile)
 uniform float uLightDenoise;// 0–0.7: how much camera grain to smooth out of the strand detail (dark hair)
 uniform float uPullBack;   // how far the soft edge pulls back where skin is next to it
@@ -819,7 +820,14 @@ void main() {
     float sure = smoothstep(0.4, 0.95, cover);
     // (No extra blur against grain: "held" already takes it out, and blurring dulled the strands)
     vec3 fine = held;
-    colour = lightShade(source, fine, textureLod(uFrame, uv, 1.75).rgb, sure);
+    vec3 base = textureLod(uFrame, uv, 1.75).rgb;
+    // The lightest shade (No.9) lifts dark hair so far that its strands' light and shade came out
+    // too faint to show the hairstyle. Extra detail, read from a slightly blurred picture: strands
+    // are several pixels wide and survive the blur, camera grain doesn't (boosting the sharp
+    // detail as well more than doubled the grain-made flicker). Added above and below each
+    // strand's base, so the shade's colour is unchanged
+    if (uDetailBoost > 0.0) fine = clamp(fine + (textureLod(uFrame, uv, 0.9).rgb - base) * uDetailBoost, 0.0, 1.0);
+    colour = lightShade(source, fine, base, sure);
   } else if (uNatural == 1) {
     if (uLiftShade == 1) {
       // A pixel at the hair's edge is partly wall or skin, which is brighter than the hair, and
