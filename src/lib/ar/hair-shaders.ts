@@ -728,6 +728,10 @@ void main() {
         // Shadowed skin (a temple, under the hairline) looks like part hair by colour alone; it
         // only turns to the shade where the model sees some hair, or hair surrounds much of it
         skinEdgeSupport = max(smoothstep(0.02, 0.25, maskSays), smoothstep(0.4, 0.8, ring));
+        // Right against coloured hair (the near ring partly hair), the half-hair pixels the mask
+        // stops short of take part of it, so the shade fades into the skin over a pixel or two
+        // instead of stopping at a dark traced line. Not further out: that grew a tan band
+        skinEdgeSupport = max(skinEdgeSupport, 0.75 * smoothstep(0.12, 0.45, ring));
         vec3 hairOld = hairField.rgb / hairField.a;
         skinEdgeHair = hairOld;
         edgeSwap = lightShade(hairOld, hairOld, hairOld, 1.0) - hairOld;
@@ -820,9 +824,12 @@ void main() {
     // The skin side shows the pixel as it is (reconstructing the skin under the hair magnified
     // small errors in the coarse local hair colour into visible blocks)
     vec3 skinPart = held;
-    // (the more of the pixel is hair, the more it keeps its own strand texture, recoloured)
-    vec3 hairPart = mix(clamp(skinEdgeHair + edgeSwap, 0.0, 1.0), clamp(colour, 0.0, 1.0), smoothstep(0.5, 0.9, skinEdgeShare));
-    vec3 split = mix(skinPart, mix(skinEdgeHair, hairPart, uStrength), smoothstep(0.2, 0.45, skinEdgeShare) * skinEdgeSupport);
+    // (the pixel keeps its own strand texture and shading, recoloured: the flat average shade
+    // used here before made a matte strip along the hairline that read as a painted border.
+    // Only pixels that are nearly all skin take the flat colour)
+    vec3 hairPart = mix(clamp(skinEdgeHair + edgeSwap, 0.0, 1.0), clamp(colour, 0.0, 1.0), smoothstep(0.0, 0.2, skinEdgeShare));
+    // (A gentle ramp, not a switch: a hard switch traced the hairline as a drawn edge)
+    vec3 split = mix(skinPart, mix(skinEdgeHair, hairPart, uStrength), smoothstep(0.15, 0.55, skinEdgeShare) * skinEdgeSupport);
     // (Not on pixels that are nearly all hair: they keep their proportional share, which is
     // nearly all the shade anyway)
     result = mix(result, split, skinEdge * (1.0 - smoothstep(0.8, 0.95, skinEdgeShare)));
