@@ -597,6 +597,7 @@ void main() {
   vec3 edgeHairNew = vec3(0.0);
   float edgeSides = 0.0;     // 1: the two sides of the edge were measured
   float edgeInnerY = 0.0;
+  vec3 edgeInnerNew = vec3(0.0); // the recoloured hair just inside the edge
   float edgeOuterY = 0.0;
   if (uLightShade == 1 && uGloss == 0 && uPrecise == 1) {
     // (Kept tight: at 1.2% of the head crop, a face close to the camera had the shade reach
@@ -757,7 +758,8 @@ void main() {
         if (dot(toHair, toHair) > 1e-4) {
           vec2 across = normalize(toHair) * reach * 1.2;
           vec3 inner = textureLod(uFrame, uv + across, 2.5).rgb;
-          edgeInnerY = dot(lightShade(inner, inner, inner, 1.0), LUMA);
+          edgeInnerNew = lightShade(inner, inner, inner, 1.0);
+          edgeInnerY = dot(edgeInnerNew, LUMA);
           edgeOuterY = dot(textureLod(uFrame, uv - across, 2.5).rgb, LUMA);
           edgeSides = 1.0;
         }
@@ -849,13 +851,15 @@ void main() {
   if (skinEdge > 0.004 && vUv.x >= uSplit) {
     // The skin side shows the pixel as it is (reconstructing the skin under the hair magnified
     // small errors in the coarse local hair colour into visible blocks)
-    vec3 skinPart = held;
-    // (the pixel keeps its own strand texture and shading, recoloured: the flat average shade
-    // used here before made a matte strip along the hairline that read as a painted border.
-    // Only pixels that are nearly all skin take the flat colour)
-    vec3 hairPart = mix(clamp(skinEdgeHair + edgeSwap, 0.0, 1.0), clamp(colour, 0.0, 1.0), smoothstep(0.0, 0.2, skinEdgeShare));
-    // (A gentle ramp, not a switch: a hard switch traced the hairline as a drawn edge)
-    vec3 split = mix(skinPart, mix(skinEdgeHair, hairPart, uStrength), smoothstep(0.15, 0.55, skinEdgeShare) * skinEdgeSupport);
+    // Each pixel here becomes a blend of its two real neighbours: itself (the skin side) and the
+    // recoloured hair just inside the edge, by its share of hair, sharpened so the change from
+    // hair to skin takes as few pixels as it can. Then the edge has no colour of its own to show
+    // as a line. (Tried before: the whole pixel recoloured as hair and held to lit-hair
+    // brightness gave every pixel the same flat grey-beige, a light line; the flat average shade,
+    // a matte strip; the shade's change added on top of skin, an orange-tan band)
+    float hairShare = smoothstep(0.12, 0.7, skinEdgeShare) * skinEdgeSupport;
+    vec3 hairSide = edgeSides > 0.0 ? edgeInnerNew : clamp(skinEdgeHair + edgeSwap, 0.0, 1.0);
+    vec3 split = mix(held, hairSide, hairShare * uStrength);
     // (Not on pixels that are nearly all hair: they keep their proportional share, which is
     // nearly all the shade anyway)
     result = mix(result, split, skinEdge * (1.0 - smoothstep(0.8, 0.95, skinEdgeShare)));
