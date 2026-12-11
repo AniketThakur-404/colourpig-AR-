@@ -148,6 +148,10 @@ const DEFAULT_HAIR_L = DEFAULT_HAIR.map((v) => {
 
 /** Light shades (No.7+): margin (0–255) by which face skin must beat hair before capping hairline roots */
 const SKIN_MARGIN = 45;
+/** Half-width, in mask pixels, of the box over which "is this pixel surrounded by hair" is judged (see updateSkinBright) */
+const SKIN_AROUND = 12;
+/** How many frames ahead the head crop is placed when the head is moving (see trackHead) */
+const HEAD_LEAD = 2;
 
 export type TryOnErrorCode =
   | "unsupported"
@@ -497,6 +501,9 @@ export class HairTryOnEngine {
   /** Part of the crop that holds real picture (the rest is padding past the frame edge) */
   private filled = { x0: 0, y0: 0, x1: MASK, y1: MASK };
   private lostFrames = 0;
+  /** Middle of the head last frame, in picture pixels, and how far it moves a frame (eased) */
+  private headCentre: { x: number; y: number } | null = null;
+  private headVelocity = { x: 0, y: 0 };
 
   // The model's hair mask, steadied over time
   private matte = new Float32Array(MASK_PIXELS);
@@ -585,6 +592,14 @@ export class HairTryOnEngine {
   /** The model's face-skin mask (0–255, shrunk), in the crop faceRoi */
   private faceMask = new Uint8Array(MASK_PIXELS);
   private faceScratch = new Uint8Array(MASK_PIXELS);
+  /**
+   * How far each crop pixel is bright enough to be the wearer's skin (0–255), from the same
+   * crop as faceMask. The face-skin veto only applies as far as this allows (see applySkin)
+   */
+  private skinBright = new Uint8Array(MASK_PIXELS).fill(255);
+  private skinBrightRoi: Roi = this.roi;
+  private hairAround = new Float32Array(MASK_PIXELS);
+  private hairAroundRows = new Float32Array(MASK_PIXELS);
   private faceRoi: Roi = this.roi;
   private hasFace = false;
   /** The drawn mask before stray patches and face skin are taken out (redone when the shade changes) */
@@ -1231,6 +1246,8 @@ export class HairTryOnEngine {
     this.zoneBytes.fill(255);
     this.zoneStale = true;
     this.lostFrames = 0;
+    this.headCentre = null;
+    this.headVelocity = { x: 0, y: 0 };
     this.lastFrameAt = 0;
     this.fpsWindow = { start: 0, frames: 0 };
     this.strength = 0;
@@ -1541,6 +1558,7 @@ export class HairTryOnEngine {
     this.rawBytes.set(bytes);
     this.dropStrayBlobs(bytes);
     this.updateFace(face);
+    if (face) this.updateSkinBright(crop ?? this.roiCtx.getImageData(0, 0, MASK, MASK).data);
     this.applySkin(bytes);
 
     const pixelsPerMaskPixel = (this.roi.size / MASK) ** 2;
@@ -1549,8 +1567,10 @@ export class HairTryOnEngine {
     if (measure) {
       this.measure(source, face, body, !steady, crop);
       this.report(hairShare > 0.004, steady);
-      this.trackHead(source, x0, y0, x1, y1, hairPixels, steady);
     }
+    // The camera's crop follows the head on every frame, not only measuring ones: at every
+    // other frame it fell behind a quickly moving head, and the hair outside it went uncoloured
+    if (measure || steady) this.trackHead(source, x0, y0, x1, y1, hairPixels, steady);
   }
 
   /**
@@ -1749,22 +1769,88 @@ export class HairTryOnEngine {
     }
   }
 
+  /**
+   * See skinBright. With the head bowed the model takes the top of the head for a face and
+   * marks dark hair there as face skin; the veto below then cut holes in the colour. A pixel far
+   * darker than the wearer's skin (under about half as bright) is not skin, whatever the model says.
+   */
+  private updateSkinBright(crop: Uint8ClampedArray) {
+    const out = this.skinBright;
+    if (!this.hasSkin) {
+      out.fill(255);
+      return;
+    }
+    // Share of hair around each pixel (a box SKIN_AROUND mask pixels each way). Only a dark
+    // pixel with hair over much of its surroundings is exempt: an eyebrow is dark too, but sits
+    // in the face, and the veto must still keep colour off it
+    const around = this.hairAround;
+    const rows = this.hairAroundRows;
+    const matte = this.matte;
+    const r = SKIN_AROUND;
+    for (let y = 0; y < MASK; y++) {
+      const row = y * MASK;
+      let sum = 0;
+      for (let x = -r; x <= r; x++) sum += matte[row + clamp(x, 0, MASK - 1)];
+      for (let x = 0; x < MASK; x++) {
+        rows[row + x] = sum;
+        sum += matte[row + Math.min(x + r + 1, MASK - 1)] - matte[row + Math.max(x - r, 0)];
+      }
+    }
+    const area = (2 * r + 1) * (2 * r + 1);
+    for (let x = 0; x < MASK; x++) {
+      let sum = 0;
+      for (let y = -r; y <= r; y++) sum += rows[clamp(y, 0, MASK - 1) * MASK + x];
+      for (let y = 0; y < MASK; y++) {
+        around[y * MASK + x] = sum / area;
+        sum += rows[Math.min(y + r + 1, MASK - 1) * MASK + x] - rows[Math.max(y - r, 0) * MASK + x];
+      }
+    }
+    const skinLevel = Math.max(this.skin[0] * 0.299 + this.skin[1] * 0.587 + this.skin[2] * 0.114, 0.02) * 255;
+    // Eased over frames, and brightness judged over 3x3 pixels: pixels along the hairline sit
+    // near the threshold, and camera grain flipped them between vetoed and not (a jittering edge)
+    const sameCrop = sameRoi(this.skinBrightRoi, this.roi);
+    this.skinBrightRoi = this.roi;
+    // (The row sums above are done with: their array now holds each pixel's brightness)
+    const luma = rows;
+    for (let j = 0; j < MASK_PIXELS; j++) luma[j] = (crop[j * 4] * 77 + crop[j * 4 + 1] * 150 + crop[j * 4 + 2] * 29) >> 8;
+    for (let y = 0; y < MASK; y++) {
+      const up = Math.max(y - 1, 0) * MASK;
+      const row = y * MASK;
+      const down = Math.min(y + 1, MASK - 1) * MASK;
+      for (let x = 0; x < MASK; x++) {
+        const l = Math.max(x - 1, 0);
+        const r = Math.min(x + 1, MASK - 1);
+        const level =
+          (luma[up + l] + luma[up + x] + luma[up + r] + luma[row + l] + luma[row + x] + luma[row + r] +
+            luma[down + l] + luma[down + x] + luma[down + r]) / 9;
+        const i = row + x;
+        const t = clamp((level / skinLevel - 0.42) / 0.18, 0, 1);
+        const bright = t * t * (3 - 2 * t);
+        const h = clamp((around[i] - 0.3) / 0.2, 0, 1);
+        const inHair = h * h * (3 - 2 * h);
+        const now = Math.max(bright, 1 - inHair) * 255;
+        out[i] = Math.round(sameCrop ? out[i] + (now - out[i]) * 0.25 : now);
+      }
+    }
+  }
+
   /** See updateFace: holds the hair mask to 1 − face-skin certainty where skin is surer. */
   private applySkin(bytes: Uint8Array) {
     if (!this.hasFace || !sameRoi(this.faceRoi, this.maskRoi)) return;
     const skin = this.faceMask;
+    const bright = this.skinBright;
     if (this.lightMode) {
       for (let i = 0; i < MASK_PIXELS; i++) {
         const before = bytes[i];
         const t = clamp((skin[i] - before - (SKIN_MARGIN - 12)) / 24, 0, 1);
-        const veto = t * t * (3 - 2 * t);
+        const veto = ((t * t * (3 - 2 * t)) * bright[i]) / 255;
         const capped = Math.min(before, 255 - skin[i]);
         bytes[i] = Math.round(before + (capped - before) * veto);
       }
       return;
     }
     for (let i = 0; i < MASK_PIXELS; i++) {
-      if (skin[i] > bytes[i]) bytes[i] = Math.min(bytes[i], 255 - skin[i]);
+      if (skin[i] > bytes[i] && bright[i] > 127) bytes[i] = Math.min(bytes[i], 255 - skin[i]);
     }
   }
 
@@ -1828,7 +1914,10 @@ export class HairTryOnEngine {
               if (dr * dr + dg * dg + db * db < 0.03) lookalikes++;
             }
           }
-        } else if (face !== undefined && face[i] > 0.8) {
+        } else if (face !== undefined && face[i] > 0.8 && (!this.hasSkin || level > skinWasLevel * 0.5)) {
+          // (Not pixels under half as bright as the skin measured so far: with the head bowed the
+          // model takes the top of the head for a face, and its dark hair would become "the skin",
+          // after which the colour rules treat the hair as skin)
           skinR += r;
           skinG += g;
           skinB += b;
@@ -2108,6 +2197,7 @@ export class HairTryOnEngine {
       // Lost the head: after a moment, look at the whole picture again
       const full = this.fullRoi(source);
       if (++this.lostFrames > 6 && current.size !== full.size) this.setRoi(full, steady);
+      this.headCentre = null;
       return;
     }
     this.lostFrames = 0;
@@ -2117,16 +2207,34 @@ export class HairTryOnEngine {
     const top = current.y + y0 * unit;
     const right = current.x + (x1 + 1) * unit;
     const bottom = current.y + (y1 + 1) * unit;
-    const centreX = (left + right) / 2;
-    const centreY = (top + bottom) / 2;
+    let centreX = (left + right) / 2;
+    let centreY = (top + bottom) / 2;
     const size = clamp(
       Math.max(right - left, bottom - top) * 1.55,
       Math.min(source.width, source.height) * 0.3,
       Math.max(source.width, source.height)
     );
 
-    // Hair running off the crop while there is more picture beyond it
-    const margin = 6;
+    // A moving head: the crop is placed where the head will be when it is next used (the
+    // model's answer is read a frame late), so the hair doesn't run out of it and lose its colour
+    if (steady) {
+      const last = this.headCentre;
+      if (last) {
+        this.headVelocity.x = this.headVelocity.x * 0.5 + (centreX - last.x) * 0.5;
+        this.headVelocity.y = this.headVelocity.y * 0.5 + (centreY - last.y) * 0.5;
+      }
+      this.headCentre = { x: centreX, y: centreY };
+      // (Small, slow movement isn't led: it would only nudge the crop, and each move shows as a
+      // small jump in the mask)
+      const speed = Math.hypot(this.headVelocity.x, this.headVelocity.y);
+      if (speed > current.size * 0.01) {
+        centreX += this.headVelocity.x * HEAD_LEAD;
+        centreY += this.headVelocity.y * HEAD_LEAD;
+      }
+    }
+
+    // Hair running off the crop (or close to it) while there is more picture beyond it
+    const margin = 12;
     const cutOff =
       (x0 < margin && current.x > 0.5) ||
       (y0 < margin && current.y > 0.5) ||
