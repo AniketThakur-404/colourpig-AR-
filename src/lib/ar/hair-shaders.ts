@@ -593,14 +593,22 @@ void main() {
   float skinEdgeSupport = 0.0;
   vec3 skinEdgeHair = vec3(0.0);
   float maskSays = max(cover, mixedIn); // the mask's own say, before the rules below
+  float edgeBand = 0.0;      // see the brightness cap at the end
+  vec3 edgeHairNew = vec3(0.0);
+  float edgeSides = 0.0;     // 1: the two sides of the edge were measured
+  float edgeInnerY = 0.0;
+  float edgeOuterY = 0.0;
   if (uLightShade == 1 && uGloss == 0 && uPrecise == 1) {
     // (Kept tight: at 1.2% of the head crop, a face close to the camera had the shade reach
     // 30–50 pixels down the forehead as a pale veil)
     vec2 reach = max(5.0 * uTexel, 0.007 / max(uZoneRoi.zw, vec2(0.001)));
     float ring = 0.0;
+    vec2 toHair = vec2(0.0); // points from this pixel toward the coloured hair
     for (int i = 0; i < 8; i++) {
       float angle = float(i) * 0.785398 + 0.3927;
-      ring += coverAt(uv + vec2(cos(angle), sin(angle)) * reach);
+      float c = coverAt(uv + vec2(cos(angle), sin(angle)) * reach);
+      ring += c;
+      toHair += vec2(cos(angle), sin(angle)) * c;
     }
     ring /= 8.0;
     // Further out (1.6x): the soft shadow band under the hairline (part hair, part skin in the hair's
@@ -704,6 +712,12 @@ void main() {
         edgeWeight = (1.0 - smoothstep(0.7, 0.97, ring)) * onLine * distinct;
         edgeAlpha = max(alpha, share * onLine * distinct * smoothstep(0.1, 0.5, cover));
         edgeAlpha = max(edgeAlpha, strand);
+        // Hair the mask covers that is as dark as the hair nearby or darker (a sideburn, the hair
+        // at the back of the head against the wall). Darker than the hair's average it lies past
+        // the hair's end of the colour line, which counted it as off the line: it took only part
+        // of the shade, a flat grey patch that flickered with camera grain. It is all hair
+        float beyond = dot(off, apart) / distance2; // its place on the line, not capped at 1
+        edgeAlpha = max(edgeAlpha, smoothstep(0.65, 0.95, beyond) * smoothstep(0.3, 0.7, cover) * distinct);
 
         // Skin showing through the hair: a fringe of loose strands over the forehead, which the
         // model marks as hair all over. A light shade painted the skin between the strands as
@@ -735,6 +749,18 @@ void main() {
         vec3 hairOld = hairField.rgb / hairField.a;
         skinEdgeHair = hairOld;
         edgeSwap = lightShade(hairOld, hairOld, hairOld, 1.0) - hairOld;
+        edgeHairNew = hairOld + edgeSwap;
+        edgeBand = 1.0 - smoothstep(0.85, 0.99, ring);
+        // The two sides of the edge, a little way off: the hair just inside it (recoloured) and
+        // the skin or wall just outside it (as it is). The brightness cap at the end holds the
+        // edge between them
+        if (dot(toHair, toHair) > 1e-4) {
+          vec2 across = normalize(toHair) * reach * 1.2;
+          vec3 inner = textureLod(uFrame, uv + across, 2.5).rgb;
+          edgeInnerY = dot(lightShade(inner, inner, inner, 1.0), LUMA);
+          edgeOuterY = dot(textureLod(uFrame, uv - across, 2.5).rgb, LUMA);
+          edgeSides = 1.0;
+        }
       }
     }
   }
@@ -833,6 +859,22 @@ void main() {
     // (Not on pixels that are nearly all hair: they keep their proportional share, which is
     // nearly all the shade anyway)
     result = mix(result, split, skinEdge * (1.0 - smoothstep(0.8, 0.95, skinEdgeShare)));
+  }
+  if (edgeBand > 0.0) {
+    // At the hair's edge a pixel is part hair, part skin or wall, and its extra brightness came
+    // out as shine: a pale line traced round the hair, lighter than the shade on one side and the
+    // skin on the other. An edge pixel is held to no brighter than the brighter of the
+    // recoloured hair just inside it and the skin or wall just outside it (the average shade
+    // over a wider area was too light a limit beside shadowed hair at the temple), so the edge
+    // is only a change from one side to the other, never a line of its own. (Not also held to
+    // no darker: lifting a dark pixel keeps its warm hue, and dark strands turned orange-brown)
+    float yResult = dot(result, LUMA);
+    float sides = edgeSides > 0.0 ? max(edgeInnerY, edgeOuterY) * 1.03 : dot(edgeHairNew, LUMA) * 1.04;
+    // (Never below the pixel's own brightness, so skin or a wall left as it is stays so. No
+    // separate "was it recoloured" test: beside a pale wall the shade barely changes a pixel, and
+    // that test switched on and off with camera grain, a flickering outline)
+    float cap = max(y, sides);
+    if (yResult > cap) result = mix(result, result * (cap / yResult), edgeBand);
   }
   outColour = vec4(result, 1.0);
 }`;

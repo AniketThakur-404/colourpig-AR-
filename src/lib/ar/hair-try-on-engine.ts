@@ -107,6 +107,12 @@ const MOVE_PIXELS = MOVE_SIDE * MOVE_SIDE;
 const HOLD_SHRINK = 0.6;
 const HOLD_GROW = 1.6;
 const HOLD_FRAMES = 3;
+/**
+ * No hold when more than this share of the crop moved since the last model run: the camera
+ * or the whole head is moving, the old mask is in the wrong place, and keeping it left a
+ * ghost of the hair hanging where the head had been.
+ */
+const HOLD_MAX_MOVED = 0.3;
 
 /** The crop is divided into ZONES x ZONES cells to find zones of grey regrowth */
 const ZONES = 32;
@@ -509,6 +515,8 @@ export class HairTryOnEngine {
   /** Recent hair area in picture pixels (eased), and frames held in a row (see HOLD_SHRINK) */
   private hairAreaAverage = 0;
   private heldFrames = 0;
+  /** Share of the crop that moved since the model's last run (see markMoved; 1 when unknown) */
+  private movedShare = 1;
 
   // What was measured about the wearer's hair
   private hairTones = Float32Array.from(DEFAULT_HAIR);
@@ -1581,14 +1589,17 @@ export class HairTryOnEngine {
     const unit = (this.roi.size / MASK) ** 2;
     const areaNow = wNow * unit;
     const average = this.hairAreaAverage;
-    const misfire =
-      average > 0 && this.heldFrames < HOLD_FRAMES && (areaNow < average * HOLD_SHRINK || areaNow > average * HOLD_GROW);
+    const jump = average > 0 && (areaNow < average * HOLD_SHRINK || areaNow > average * HOLD_GROW);
+    const misfire = jump && this.heldFrames < HOLD_FRAMES && this.movedShare < HOLD_MAX_MOVED;
     if (misfire) {
       this.heldFrames++;
       return true;
     }
     this.heldFrames = 0;
-    this.hairAreaAverage = average > 0 ? average + (areaNow - average) * 0.2 : areaNow;
+    // A jump that is not held (it outlasted the hold, or the picture is moving) is real: the
+    // hair's size starts afresh from it. Easing toward it instead made the next frames count
+    // as misfires again, holding a stale mask (or none) for many frames
+    this.hairAreaAverage = average > 0 && !jump ? average + (areaNow - average) * 0.2 : areaNow;
     if (wNow < 40 || wPrev < 40) return false;
 
     xNow /= wNow;
@@ -1658,6 +1669,11 @@ export class HairTryOnEngine {
       }
       growMask(moved, this.movedScratch, MOVE_GROW, MOVE_SIDE);
       result = moved;
+      let count = 0;
+      for (let i = 0; i < MOVE_PIXELS; i++) if (moved[i]) count++;
+      this.movedShare = count / MOVE_PIXELS;
+    } else {
+      this.movedShare = 1;
     }
     this.prevCropLuma.set(luma);
     this.prevCropRoi = this.roi;
